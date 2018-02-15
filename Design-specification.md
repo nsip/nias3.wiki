@@ -59,7 +59,7 @@ The backbone of data mobility within NIAS are data streams, and NIAS will rely o
 
 Any data ingested into NIAS is fed into an initial data stream, which feeds into other downstream processing. NIAS already employs ancillary streams associated with the ingest stream, to provide transaction handling and data chunking, and to retain data ordering.
 
-Streams need to be logged and rewindable, in order to deliver the benefits of the **Command Query Responsibility Segregation (CQRS)** design pattern (https://martinfowler.com/bliki/CQRS.html) -segregating data reads from data writes, and not requiring them to be kept in constant synchronisation, which increases the efficiency of throughput. 
+Streams need to be logged and rewindable, in order to deliver the benefits of the **Command Query Responsibility Segregation (CQRS)** design pattern (https://martinfowler.com/bliki/CQRS.html) -- segregating data reads from data writes, and not requiring them to be kept in constant synchronisation, which increases the efficiency of throughput. 
 
 The constant stream of updates to the state of data makes it impractical to insist that the data be internally consistent with referential integrity at all times; streaming instead dispenses with the need for constant referential integrity checks, and instead works to an expectation of eventual concurrency: the data is monitored periodically to check whether there are still integrity issues, and is timestamped as stable when those issues are resolved. Again, this means that throughput is much faster than in conventional systems. The very small payload size on streams (individual records, individual triples) improves throughput even further.
 
