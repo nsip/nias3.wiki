@@ -19,31 +19,30 @@ In order to address these issues, we propose infrastructure that can sidestep th
 
 The proposed approach addresses the requirements given above as follows:
 1.	Participants often need to exchange data with each other, either pairwise or within a consortium, but each vendor is reluctant or unable to take on the added load of acting as a SIF REST server.
-o	A peer-to-peer network obviates the need for a node to act as the server, with the added responsibility and technical responsibility that imposes. Because all participants use the same open source infrastructure as a sidecar, no participant has more of a technical impost than any other.
+  * A peer-to-peer network obviates the need for a node to act as the server, with the added responsibility and technical responsibility that imposes. Because all participants use the same open source infrastructure as a sidecar, no participant has more of a technical impost than any other.
 2.	Participants often need to exchange data electronically that is not in the SIF standard (e.g. xAPI).
-o	Data on the network is natively represented in a highly granular fashion (tuples). Data can be mapped to and from tuples from any well-formed data format; the granularity of the mapping removes some of the longstanding problems in data marshalling between formats, since data does not need to be chunked into objects in order to be exchanged. (Note that xAPI is already in tuple format.)
+  * Data on the network is natively represented in a highly granular fashion (tuples). Data can be mapped to and from tuples from any well-formed data format; the granularity of the mapping removes some of the longstanding problems in data marshalling between formats, since data does not need to be chunked into objects in order to be exchanged. (Note that xAPI is already in tuple format.)
 3.	Participants often have data in file formats (e.g. CSV), and do not have the capacity to represent it as SIF.
-o	As above; the nodes include a file-reader module that converts well-formed file formats like CSV into the network's native tuples.
+  * As above; the nodes include a file-reader module that converts well-formed file formats like CSV into the network's native tuples.
 4.	Participants can need to match data encoded across multiple data standards about the same entity (e.g. both LISS and SIF, xAPI and SIF).
-o	The different data standards of data are represented internally as different graphs of tuples. So long as the identifiers of the entities in the different data standards can be matched (with recurring use of persistent identifiers), the graphs can be merged around the nodes which they have in common (the matching identifiers).
+  * The different data standards of data are represented internally as different graphs of tuples. So long as the identifiers of the entities in the different data standards can be matched (with recurring use of persistent identifiers), the graphs can be merged around the nodes which they have in common (the matching identifiers).
 5.	Participants need to be able to query remote data sources about data across a range of records, without accessing remote records and storing them locally.
-o	The data being queried is already available locally, through synchronisation; the granular tuples can be exposed to more meaningful, data-rich queries than in the usual object-oriented CRUD model of REST. There is opportunity for data-centric query protocols like GraphQL to be used to query tuples.
+  * The data being queried is already available locally, through synchronisation; the granular tuples can be exposed to more meaningful, data-rich queries than in the usual object-oriented CRUD model of REST. There is opportunity for data-centric query protocols like GraphQL to be used to query tuples.
 6.	Participants need their representation of the resources they track remotely to be kept up to date, without having to resort to either brokered event/publishing models (push) or frequent recurring polling (pull).
-o	Synchronisation of data is made possible in the peer-to-peer network by shared metadata about each node's state (i.e. the currency of their data). A node pulls data to synchronise with other nodes with more recent state-but only when it is ready to process the newer information. This combines the guarantee of currency in push-models, with the control of pull-models: metadata is pushed, but the data itself is still pulled.
+  * Synchronisation of data is made possible in the peer-to-peer network by shared metadata about each node's state (i.e. the currency of their data). A node pulls data to synchronise with other nodes with more recent state-but only when it is ready to process the newer information. This combines the guarantee of currency in push-models, with the control of pull-models: metadata is pushed, but the data itself is still pulled.
 7.	Participants need to be able to query data at more granular levels than is allowed by the object breakdown of the SIF data model.
-o	The granular tuple model allows queries to be formulated independent of any object model: elements can be recombined to any object model required in a query, while still preserving the notion of data being about an entity by sharing the same subject for the elements in the graph database.
+  * The granular tuple model allows queries to be formulated independent of any object model: elements can be recombined to any object model required in a query, while still preserving the notion of data being about an entity by sharing the same subject for the elements in the graph database.
 8.	Participants need assurance that sensitive data has not been tampered with.
-o	The peer-to-peer network uses digital signatures to guarantee data integrity: these will immediately alert participants to man-in-the-middle attacks, as well as straightforwardly establishing data provenance. All data on the peer-to-peer network is encrypted with a private key; that also guarantees that traffic on the network cannot be read by parties it is not intended for.
+  * The peer-to-peer network uses digital signatures to guarantee data integrity: these will immediately alert participants to man-in-the-middle attacks, as well as straightforwardly establishing data provenance. All data on the peer-to-peer network is encrypted with a private key; that also guarantees that traffic on the network cannot be read by parties it is not intended for.
 9.	Participants need to be able to align their data with each other without being concerned about choreographing the sequence in which data is received.
-o	The data received by each node is fed into a data stream, which can be rewound and replayed as needed. The data is broken down into tuples, and any dependencies between data objects do not need to be resolved immediately: data streaming relies on a notion of eventual concurrency.  
+  * The data received by each node is fed into a data stream, which can be rewound and replayed as needed. The data is broken down into tuples, and any dependencies between data objects do not need to be resolved immediately: data streaming relies on a notion of eventual concurrency.  
 10.	Participants need to be able to transform and manipulate data without needing to re-fetch it and check it for integrity.
-o	Multiple streams of data can be spawned from the stream of data coming into the node, serving different business purposes. Any updates to the incoming stream can be fed in as transactions, and propagated to the generated streams, updating the state of data represented there as well.
+  * Multiple streams of data can be spawned from the stream of data coming into the node, serving different business purposes. Any updates to the incoming stream can be fed in as transactions, and propagated to the generated streams, updating the state of data represented there as well.
 11.	Participants need to be able to deploy the infrastructure with minimal technical support.
-o	The software will be released as an integrated binary (with all components built in), and with well-defined interfaces to any local systems (e.g. filedrop locations, local config files, RESTful API).
+  * The software will be released as an integrated binary (with all components built in), and with well-defined interfaces to any local systems (e.g. filedrop locations, local config files, RESTful API).
 
  
-
- 
+![Design spec diagram](https://raw.githubusercontent.com/nsip/nias3/master/NIAS%20Design%20Specification.png) 
 
 # Components
 ## Feed
