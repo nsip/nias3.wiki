@@ -103,8 +103,7 @@ Synchronisation between nodes takes the following steps:
 * If a node identifies that another node has more recent data, they perform a synchronisation
 * To synchronise, the node generates a sequence of update operations that will advance the receiver's state to match it. 
   * Those update operations can be sourced from the node's own transaction log. 
-  * At least some gossip protocols support the generation of the appropriate update operations-so that the update can happen on the same protocol as the metadata broadcast. 
-  * If NIAS does not use such a protocol, or if the data volumes involve do not scale, then the update operation needs to happen outside of gossip, as a high-volume transaction. 
+  * The update operations need to happen outside of gossip, as a high-volume transaction. 
   * Scalability concerns may also mean that NIAS instead looks at ongoing research into optimising the generation of update operations.
 * The goal of the synchronisation operations is for all nodes to have strong eventual consistency: if any two nodes receive the same set of updates, they will end up in the same state. The peer-to-peer network aims to ensure that all nodes eventually receive the same set of updates.
 
