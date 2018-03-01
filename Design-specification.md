@@ -63,7 +63,7 @@ Streams need to be logged and rewindable, in order to deliver the benefits of th
 
 The constant stream of updates to the state of data makes it impractical to insist that the data be internally consistent with referential integrity at all times; streaming instead dispenses with the need for constant referential integrity checks, and instead works to an expectation of eventual concurrency: the data is monitored periodically to check whether there are still integrity issues, and is timestamped as stable when those issues are resolved. Again, this means that throughput is much faster than in conventional systems. The very small payload size on streams (individual records, individual triples) improves throughput even further.
 
-Apache Kafka is the best known stream server, but we have found stability problems with Apache Zookeeper that compromise its stability. We have used **NATS.io** (https://nats.io) as the streaming server for NIAS with success.
+Apache Kafka is the best known stream server, but we have found problems with Apache Zookeeper that compromise its stability. We have used **NATS.io** (https://nats.io) as the streaming server for NIAS with success.
 
 ## Compose/Decompose
 The internal store of data on NIAS is highly granular (attribute-level), and the ability to compose and decompose objects from incoming XML or JSON streams is critical. Golang already provides native support for XML and JSON marshalling and unmarshalling into native Golang structs. However, since we are intending to map XML and JSON data into atomic tuples, we will be using Charles Banning's **MXJ** library (https://github.com/clbanning/mxj), which decodes XML to string maps instead of structs, and which is highly performant. 
