@@ -41,7 +41,6 @@ The proposed approach addresses the requirements given above as follows:
 11.	Participants need to be able to deploy the infrastructure with minimal technical support.
   * The software will be released as an integrated binary (with all components built in), and with well-defined interfaces to any local systems (e.g. filedrop locations, local config files, RESTful API).
 
- 
 ![Design spec diagram](https://raw.githubusercontent.com/nsip/nias3/master/NIAS%20Design%20Specification.png) 
 
 # Components
@@ -239,22 +238,37 @@ We expect that nodes will join the peer-to-peer network opportunistically, rathe
 
 We will be looking to use **Jepsen** (https://github.com/jepsen-io/jepsen) as the test harness for the peer-to-peer network.
 
-# Security
-## Encryption
+## Security
+### Encryption
 NIAS in a peer-to-peer network will be transacting sensitive data, without the centralised controls familiar in an enterprise server/client setup; so payloads will need to be encrypted as a matter of course. 
 
 * SSB has built-in support for public key encryption, which affords the most control over interactions, and which allows data to be broadcast but targeted at a single recipient. Each node has a private and a public key. Whenever two nodes synchronise, the sending node decrypts the payload using its private key, and encrypts the payload using the recipient's public key.
 * Mesh uses shared-key encryption, which has a greater presumption of goodwill between nodes, and that they will not leak the shared key to third parties (or other nodes). 
 
-## Privacy
+### Privacy
 NIAS will implement privacy filtering on the data it makes available, in line with the increased focus on privacy around SIF. While NIAS can implement privacy filtering based on SIF content, a more general solution is to implement privacy filtering on individual subjects, objects and predicates, so that downstream content in any object model is filtered in the same way.
 
-## Integrity
+### Integrity
 Because data is transmitted without centralised control on a peer-to-peer network, data is more susceptible to a man-in-the-middle attack-even if the data is encrypted. Tampering can be warded off through the use of digital signatures, which can be confirmed even with an encrypted payload. SSB in particular uses a notion of a sigchain (https://keybase.io/docs/sigchain) to establish the provenance of messages: each message contains a sequence number and the digital signature of the preceding message sent from the same node. If the digital signature of the message cannot be verified, the payload is rejected.
 
 A sigchain is attached to every message on the network, including requests and responses authorising nodes to join the network. So while the contents of data exchanges are encrypted, every node on the network is made aware of what kinds of data exchanges (identified by context) are taking place between any two nodes: nodes exchanging data become accountable to the rest of the network.
 
 At the level of the overall node integrity, blockchains can be used as a ledger of the metadata for each node, which then becomes open for audit, and which can be persisted as nodes go offline, without needing to persist the entire data model. Blockchains can also be used to refresh the public key authorisations to nodes on the network.
 
-## Offloading
+### Offloading
 The increasing concern with individuals being able to control their own data in general, and the ongoing need to cater for student mobility in particular, means that there will be increasing call for data about an individual to be exported for release to that individual, in a digital form that will permit it to be reingested elsewhere-but which is also accessible for scrutiny by the individual. NIAS will explore the use of **Perkeep** (https://en.wikipedia.org/wiki/Perkeep) as a personal data store.
+
+## Peer-To-Peer Implementation
+
+The following diagram captures the desired functionality of the peer-to-peer component of NIAS3 as a state machine, with candidate components nominated for different states.
+
+![Design spec diagram](https://raw.githubusercontent.com/nsip/nias3/master/nias3%20state%20analysis%20MESH.png) 
+
+In the first instance, we will be proceeding with an implementation based on Mesh for all Gossip components. Default Golang libraries will be used for encryption and digital signatures. Custom code will need to be written for:
+
+* managing authorisation
+* the boundary function
+* establishing the local state vector (most recent Lamport timestamp, as recovered from stream log or hexastore, and authorisations)
+* extracting relevant update transactions from the stream log
+
+All of these look to be very light-weight to implement.
