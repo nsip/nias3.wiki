@@ -81,9 +81,26 @@ The **Hexastore** architecture (http://www.vldb.org/pvldb/1/1453965.pdf) address
 
 The main benefit of using a Hexastore over a pure graph database, then, is a well-defined query language vs writing queries as raw graph database traversals. NIAS will likely minimise any end-user exposure to such direct queries over the store, since they will instead be accessing the store via GraphQL or SIF. However it is still useful to allow recourse to a well-defined query language on the store as a backup strategy; and a well-defined query language on the store will make implementation of the end-user queries much more efficient, without forcing opinionated design on the graph database (as was the case in previous iterations of NIAS). 
 
-We will explore several Hexastore implementations, including **factis** (Node + JSON) https://www.npmjs.com/package/factis, **Walrus** (Python + Redis) https://github.com/coleifer/walrus , **Redis Graph** (OpenCypher + Redis) http://redisgraph.io , **LevelGraph** (Node + LevelDB) https://github.com/levelgraph/levelgraph , **SeisDb** (Go + BoltDb) https://github.com/dahernan/seisdb . 
+We have explored several Hexastore implementations, including **factis** (Node + JSON) https://www.npmjs.com/package/factis, **Walrus** (Python + Redis) https://github.com/coleifer/walrus , **Redis Graph** (OpenCypher + Redis) http://redisgraph.io , **LevelGraph** (Node + LevelDB) https://github.com/levelgraph/levelgraph , **SeisDb** (Go + BoltDb) https://github.com/dahernan/seisdb . 
 
 All of these implementations allow queries to be formulated straightforwardly in a query language without the complexity of SPARQL, but with the queries still being identifiably triple-based rather than simple graph queries. All solutions decouple the hexastore query component from the data store (a graph database or key/value database). In most of them it is possible to decouple the query component and the data store, which allows a further design decision of which data store to choose.
+
+### Implementation choices
+
+There are four considerations on a triple store that are in play:
+
+1. The data store is accessible on all likely NIAS3 platforms, including Windows
+2. The data store supports timestamping of triples (see discussion below)
+3. The data store supports a well-defined graph query language
+4. The data store supports open-ended queries, which are optimised for retrieval through Hexastore permutations
+
+A well-defined graph query language is desirable because it will increase the expressive potential of queries to the data store—in the first instance to NIAS developers retrieving data to address the outward-facing query engines on NIAS; but ultimately as functionality available to end users as well. Support for open-ended queries is important for the same reason.
+
+However neither requirement outweighs the requirement that the data store be deployable on desktop PCs in schools, which is critical. Moreover, in the short term we anticipate NIAS3 will address fairly simple queries for data retrieval: bulk retrieval of SIF records (for NIAS3 as a vendor-to-vendor adaptor), simple queries on single objects by attribute (SIF Query By Example, GraphQL), simple preconfigured object joins (GraphQL). All of these queries are constrained by object type, which makes them amenable to more fixed graph structures; while the ability to escape object types is a key selling point of triples, it is also not an immediate priority for development.
+
+Of the solutions investigated, the best language support is given by RedisGraph, which supports Cypher as a fully-fledged query language. However RedisGraph is tightly integrated with Redis, and Redis does not have Windows support. The data store of choice for Windows is LevelDB, which in turn is tightly integrated with LevelGraph; while its language is lightweight, its feature support is quite good. (The only feature where it lags from Cypher is update operations.) But LevelGraph is a node.pm tool; integrating it into a Golang codebase will require either a Javascript interpreter (e.g. https://github.com/robertkrimen/otto), or porting the language component from node into Go.
+
+In the short term, we will use LevelDB as a pure graph database, writing queries in code as graph operations (as we did with the original https://github.com/nsip/nias), without using a query language. (We will still store permutations of triples, as with Hexastore.) If and when the requirement emerges for an explicit query language, we will look into LevelGraph node integration or porting LevelGraph.
 
 ## Query
 NIAS will continue to support REST protocols such as SIF 3 for querying the data held on the node as triples; however REST is inefficient in that it is strongly bound to an object model, and involves object-level transactions: it does not straightforwardly allow queries to join across multiple objects, or to constrain the amount of information presented per object. As a result, REST-based queries force the user to download a large amount of objects and replicate the graph structure of the source data, if they are to discover information that involves object joins across the database. This makes for massive amounts of transaction traffic getting between the user and the data.
