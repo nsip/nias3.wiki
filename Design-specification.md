@@ -85,7 +85,7 @@ We have explored several Hexastore implementations, including **factis** (Node +
 
 All of these implementations allow queries to be formulated straightforwardly in a query language without the complexity of SPARQL, but with the queries still being identifiably triple-based rather than simple graph queries. All solutions decouple the hexastore query component from the data store (a graph database or key/value database). In most of them it is possible to decouple the query component and the data store, which allows a further design decision of which data store to choose.
 
-### Implementation choices
+### Store Implementation choices
 
 There are four considerations on a triple store that are in play:
 
