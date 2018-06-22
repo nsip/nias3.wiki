@@ -75,7 +75,8 @@ The API currently consists of the following:
   * Tuples are in JSON, in the form `{Context: ..., Subject: ..., Predicate: ..., Object: ...}`
 * `GET /tuple/:key` : return the tuple stored under the key prefix `:key` on the hexastore. 
   * Tuples are returned as in JSON, as a list of tuples in the same format as for `POST /tuple`.
-  * Key prefixes are URL-encoded, and are in the format `x:"X" ` (ending in space), `x:"X" y:"Y" ` (ending in space), or `x:"X", y:"Y", z:"Z"`, where `x`, `y` and `z` are one of `s`, `p`, or `o` (subject, predicate, object; the Hexastore uses all possible permutations), and `X`, `Y`, `Z` are the corresponding values. For example `o:"Smith" p:"StaffPersonal.PersonInfo.Name.FamilyName" ` will return all tuples in the Hexastore with a predicate corresponding to XPath `/StaffPersonal/PersonInfo/Name/FamilyName` and an object with the value `Smith`. (The results will include the subject of those tuples, which are the GUIDs of the SIF objects involved.)
+  * Key prefixes are URL-encoded, and are in the format `x:"X"`, `x:"X" y:"Y"`, or `x:"X", y:"Y", z:"Z"`, where `x`, `y` and `z` are one of `s`, `p`, or `o` (subject, predicate, object; the Hexastore uses all possible permutations), and `X`, `Y`, `Z` are the corresponding values. For example `o:"Smith" p:"StaffPersonal.PersonInfo.Name.FamilyName" ` will return all tuples in the Hexastore with a predicate corresponding to XPath `/StaffPersonal/PersonInfo/Name/FamilyName` and an object with the value `Smith`. (The results will include the subject of those tuples, which are the GUIDs of the SIF objects involved.)
+  * Key prefixes are treated as prefixes at a byte level; a query for `o:"Smith"` will return all tuples whose object starts with the string `Smith`, including objects such as `Smithy` and `Smithereens`, and a query for `p:"StaffPersonal."` will return all tuples whose predicate starts with `StaffPersonal.` (which for the SIF/XML model means all tuples in a StaffPersonal object). If the key value is meant to be the complete value for that element, it needs to be followed by a space; e.g. `o:"Smith" p:`; that includes keys with all of Subject, Object, and Predicate.
   * The keys actually used in the Hexastore are always prefixed with the tuple context, as `c:"..." `. The context is added to the key prefix by the API, and must not be included in the request.
   * Note that values in keys are quoted (to prevent ambiguity), which means any instances of quotation marks within those values need to be escaped. The code expects the behaviour of [strconv.Quote and strconv.Unquote](https://golang.org/pkg/strconv/) for key values. 
 * `GET /HasKey/:key` : return HTTP 200 if `:key` is present as a key prefix on the hexastore; else return HTTP 404.
@@ -100,28 +101,44 @@ The API currently writes tuples to the sigchain directly, and reads tuples from 
 The payload of messages on the streaming server is expressed in [Google Protocol Buffers](https://developers.google.com/protocol-buffers/) for efficiency, and consists of a versioned tuple, a timestamp, and sigchain information.
 
 **Implementation Status**
-* Implemented in nias3-engine/n3: launch-nss.go (server), block.go and block.proto (payload)
-
+* Implemented in nias3-engine/n3: launch-nss.go (server), stan-config.go (server configuration), block.go and block.proto (payload)
 
 ## Store
 
-        // start the hexastore
-        log.Println("starting hexastore")
-        hexa := n3.NewHexastore()
-        err = hexa.ConnectToFeed()
-        if err != nil {
-                log.Fatal("cannot connect hexastore to feed")
-        }
+The Hexastore is currently implemented in [CoreOS Bolt](https://github.com/coreos/bbolt). This key/value database was chosen as highly portable and performant, and its use of database segments ("buckets") was a good match to the context model segregating tuples in the design. The downside of using Bolt is that it does not have a query language. ("The API will be small and only focus on getting values and setting values. That's it.") However, any sophisticated queries over the tuples are likely to involve a separate view model, which would construct its own graph database. As the underlying node store, Bolt provides the necessary robustness and simplicity.
 
+Every tuple is stored under seven keys: the six Hexastore permutations of keys, prefixed with context (CSPO, CSOP, CPSO, CPOS, COSP, COPS), and CSP. The store design presupposes that only one object value may be stored for a subject and predicate. Any attempt to store a tuple with a new object but the same subject and predicate is treated as a conflict between the new tuple and the preexisting tuple; if resolved successfully, this results in an update of the tuple.
 
+To ensure that tuple conflicts are resolved efficiently, each new tuple fed to the store is run against a [Count-min sketch](https://en.wikipedia.org/wiki/Count–min_sketch), using [Wei Shen's implementation](github.com/shenwei356/countminsketch), to determine whether it has been seen already. Count-min sketches, like the better-known Bloom filters, track whether an element in a data stream has already been seen, erring on the side of caution. Because they are compressed and need not track the full data structure, count-min sketches can be run in memory, so that the check for duplicates can avoid a database lookup until a collision is actually detected. The count-min sketch is persisted between sessions, and tracks only the current tuple version against the CSP key. (The version increments each time the SPO tuple is updated with a new object.)
+
+If there is a collision between an existing tuple and a new tuple, the version numbers of the two tuples are compared. A tuple with a later version replaces a tuple with an earlier version. If the two tuple have identical version numbers (the sending node and the receiving node have both updated the same tuple between synchronisation operations), the Hexastore adopts gunDB's strategy of preferring the lexically greater object, so that at least all nodes make a consistent choice of which value to accept.
+
+TODO: Matt, as far as I can tell, these are incremental counters per tuple, not global Lamport clocks; is that safe?
+
+Tuple deletions are modelled through tombstones (see http://thelastpickle.com/blog/2016/07/27/about-deletes-and-tombstones.html). A tuple with an empty object is considered ignorable in Hexastore queries. (Predicates with nil values have not yet been modelled separately, and eventually ignorable tuples may need to have a distinct flag.) If a tuple with a non-empty object is replaced with a tuple with an empty object (i.e. the tuple is to be deleted), the tuple with the empty object is stored in the Hexastore (as a "tombstone" for the deleted value), and is propagated accordingly to all other nodes on the same network. This ensures that the deletion is communicated across the network, since CRDT-based synchronisation between nodes can only involve adding elements to a node, not removing them. 
+
+Whenever a tuple is updated in the Hexastore, whether with a new object value or a blank object value, the keys of the original tuple are removed from the Hexastore: this blocks any attempts to retrieve a tuple under the original tuple keys. The original tuple is not discarded, but is moved to an archival instance, with its subject changed, and only under an SPO key (so the original tuple can no longer be retrieved by they keys it was previously accessible through). This code prefixes the subject in the keys for the archived tuple with a timestamp. 
+
+**Implementation Status**
+* Implemented in nias3-engine/n3: hexastore.go (Bolt Hexastore), count-min-sketch.go (Count-min sketch), block.go (Hexastore keys)
+
+**To Do**
+* Track tombstones, and compact them: remove all keys pointing to tombstones
+* Track empty objects (which are used for deletion of SPO), and compact them: remove all permutations of keys pointing to empty objects
+* Consistent treatment of significantly empty objects as distinct from ignorable empty objects
 
 ## Query
 
 GraphQL querying of the Hexastore is not yet implemented. We have noted the presence of positional information in tuple predicates, in order to preserve the structure of the objects those tuples are drawn from. This means that any query which will do more than just round-trip objects to tuples will need to operate on a view model of the Hexastore, which cleanses the predicates.
 
-The Hexastore API exposes a very simple query 
+The Hexastore API described above exposes a very simple query interface to the Hexastore, driven by Hexastore key prefixes; queries by the starting node of predicate alone, for example, are used to populate all objects matching an SIF object type, since the first component of the predicate for SIF tuples is the object name.
 
 ## Synchronisation
+
+bootstrap.go
+buildhost.go
+node.go
+sync.go
 
 ???
 
@@ -180,7 +197,7 @@ _Not yet implemented._
 
 ## Integrity
 
-Every message sent and received in peer-to-peer exchanges is made part of a sigchain. There is a sigchain maintained for each author/context pair: each new message in a context by an author is validated against the corresponding sigchain, before being processed further. The sigchains are stored in the Store, and versioned against the CMS Bloom filter.
+Every message sent and received in peer-to-peer exchanges is made part of a sigchain. There is a sigchain maintained for each author/context pair: each new message in a context by an author is validated against the corresponding sigchain, before being processed further. The sigchains are stored in the Store, and versioned against the CMS filter.
 
 The payload of every message includes a block ID for the message itself, a timestamp, an Author ID for the node issuing the message, a hash value, the hash of the preceding message in the sigchain, and a digital signature. 
 
