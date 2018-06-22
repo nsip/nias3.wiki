@@ -40,7 +40,7 @@ The system has a conventional SIF/REST endpoint, and a dropbox mode for ingestin
 
 Mapping between tuples and SIF/XML takes place via the following tools:
 * NSIP's [SIFXML2Go](https://github.com/nsip/sifxml2go) library, which maps between SIF/XML and Golang Structs
-* Charles Banning's [MXJ]((https://github.com/clbanning/mxj) library , which maps between Golang Structs and Golang Maps (via JSON), and between Golang Maps and individual leaf nodes of the map.
+* Charles Banning's [MXJ](https://github.com/clbanning/mxj) library , which maps between Golang Structs and Golang Maps (via JSON), and between Golang Maps and individual leaf nodes of the map.
 
 The triples generated out of a SIF/XML Object, and mapped back to XML, have the following structure:
 * Context: "SIF" (may be refined at a later date)
@@ -65,3 +65,18 @@ The nias3/xml2triples module communicates with Nias3-Engine via a REST API expos
 * Use of enhancements to the Nias3-Engine REST API (multiple objects per payload, restriction to context, flow control)
 * Use of more efficient channel to Nias3-Engine
 * Extension to generic XML, generic JSON, generic CSV
+
+## Hexastore API
+
+Nias3-Engine exposes an API which allows clients to feed tuples into the Hexastore (via streaming), and read tuples from the Hexastore (directly). The API is currently implemented in REST, and may change significantly in future operations. The API is not intended to be accessed by external clients.
+
+The API currently consists of the following:
+
+
+**Implementation Status**
+
+**To Do**
+* Use of more efficient channel than REST
+* Restriction of queries to a nominated Context
+* Multiple tuples in response payloads
+* Authorisation and authentication
