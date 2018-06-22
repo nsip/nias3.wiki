@@ -97,10 +97,93 @@ The API currently writes tuples to the sigchain directly, and reads tuples from 
 
 [NATS.io](https://nats.io) is used as the streaming server, and is how synchronisation messages are fed to the Hexastore.
 
+The payload of messages on the streaming server is expressed in [Google Protocol Buffers](https://developers.google.com/protocol-buffers/) for efficiency, and consists of a versioned tuple, a timestamp, and sigchain information.
 
 **Implementation Status**
-* Implemented in nias3-engine/n3/launch-nss.go
+* Implemented in nias3-engine/n3: launch-nss.go (server), block.go and block.proto (payload)
 * xxxxx
 
 **To Do**
 * xxxxx
+
+## Store
+
+        // start the hexastore
+        log.Println("starting hexastore")
+        hexa := n3.NewHexastore()
+        err = hexa.ConnectToFeed()
+        if err != nil {
+                log.Fatal("cannot connect hexastore to feed")
+        }
+
+
+
+## Query
+
+???
+
+## Synchronisation
+
+???
+
+        // create the message-dedupe count min sketch
+        msgCMS, err := n3.NewN3CMS("./msgs.cms")
+        if err != nil {
+                msgCMS.Close()
+                log.Fatal(err)
+        }
+
+        // create/open the default blockchain
+        localBlockchain = n3.NewBlockchain(*context)
+
+        // if truly new, commit the genesis block to the feed
+        bi := localBlockchain.Iterator()
+        b := bi.Next()
+        if b.Data.Subject == "Genesis" {
+                err := sc.Publish("feed", b.Serialize())
+                if err != nil {
+                        log.Println("cannot commit gnensis block to feed: ", err)
+                } else {
+                        log.Println("genesis block committed to feed")
+                }
+        }
+
+        if *listenF == 0 {
+                log.Fatal("Please provide a port to bind on with -l")
+        }
+
+        log.Println("starting p2p node")
+
+        // Make a node that listens on the given port for multiaddress:
+        // will listen on all local network interfaces
+        // if --inet then will also connect to external interface
+        node := n3.NewNode(*listenF, *inet, msgCMS)
+
+        // connect to remote peer if supplied
+        if *target != "" {
+                node.ConnectToPeer(*target)
+        }
+
+
+## Encryption
+
+???
+
+## Privacy
+
+???
+
+## Integrity
+
+Every message sent and received in peer-to-peer exchanges is made part of a sigchain. There is a sigchain maintained for each author/context pair: each new message in a context by an author is validated against the corresponding sigchain, before being processed further. The sigchains are stored in the Store, and versioned against the CMS Bloom filter.
+
+The payload of every message includes a block ID for the message itself, a timestamp, an Author ID, a hash value, the hash of the preceding message in the sigchain, and a digital signature. 
+
+Nias3-Engine incorporates an encryption service, based on https://github.com/libp2p/go-libp2p-crypto. The service generates public and private keys, if these are not already available, using the [https://en.bitcoin.it/wiki/Elliptic_Curve_Digital_Signature_Algorithm]ECDSA algorithm of Bitcoin. Digital signatures are processed using the n3crypto service.
+
+The digital signature of each message payload is generated using the block ID, the Author ID, the payload hash, and the previous message hash, and is encrypted using the private key of the current node. 
+
+Every message received on the stream is decrypted using the public key of its Author Node, which is included in the payload. Each message payload is then validated against its included digital signature through the public key, to confirm it has not been tampered with, and that it is part of the same sigchain. The payload is then added to its local sigchain instance, once the code confirms that the previous message hash stored in the payload corresponds to the latest message hash stored in the local sigchain.
+
+**Implementation Status**
+* Implemented in nias3-engine: n3/block.go (message payload), n3/blockchain.go (sigchain), n3crypto (encryption service)
