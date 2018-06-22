@@ -7,3 +7,5 @@ These are unchanged from the original design specification.
 The integration of components is slightly different to the original specification:
 
 ![Design spec diagram](https://raw.githubusercontent.com/nsip/nias3/master/NIAS%20Design%20Specification%202.png) 
+
+Currently NIAS3 is distributed as two binaries. The Feed–Decompose flow and the Compose–Query flow for XML are distributed in the https://github.com/nsip/nias3 repository. The Streams–Store–Metadata–Security–Synchronisation flows are distributed in the https://github.com/nsip/nias3-engine repository, and the Compose-Query flow for JSON/GraphQL is expected to be included in that repository as well. The https://github.com/nsip/nias3 binary is effectively a SIF/XML REST interface into the tuple-based https://github.com/nsip/nias3-engine binary.
