@@ -74,6 +74,7 @@ The API currently consists of the following:
 * `POST /tuple` : post a single tuple. 
   * Tuples are in JSON, in the form `{Context: ..., Subject: ..., Predicate: ..., Object: ...}`
 * `GET /tuple/:key` : return the tuple stored under the key `:key` on the hexastore. 
+  * Tuples are returned as in JSON, as a list of tuples in the same format as for `POST /tuple`.
   * Keys are URL-encoded, and are in the format `x:"X" ` (ending in space), `x:"X" y:"Y" ` (ending in space), or `x:"X", y:"Y", z:"Z"`, where `x`, `y` and `z` are one of `s`, `p`, or `o` (subject, predicate, object; the Hexastore uses all possible permutations), and `X`, `Y`, `Z` are the corresponding values. For example `o:"Smith" p:"StaffPersonal.PersonInfo.Name.FamilyName" ` will return all tuples in the Hexastore with a predicate corresponding to XPath `/StaffPersonal/PersonInfo/Name/FamilyName` and an object with the value `Smith`. (The results will include the subject of those tuples, which are the GUIDs of the SIF objects involved.)
   * The keys actually used in the Hexastore are always prefixed with the tuple context, as `c:"..." `. The context is supplied by the API, and must not be included.
   * Note that the key values are quoted (to prevent ambiguity), which means any instances of quotation marks need to be escaped. The code expects the behaviour of strconv.Quote and strconv.Unquote for key values. 
@@ -91,3 +92,4 @@ The API currently writes tuples to the sigchain directly, and reads tuples from 
 * Multiple tuples in response payloads
 * Write to stream instead of sigchain
 * Authorisation and authentication
+
