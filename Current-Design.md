@@ -1,0 +1,1 @@
+_For full details of the approach taken, and the motivation behind the product, refer to https://github.com/nsip/nias3/wiki/Design-specification-(historical). This document gives the design choices made for the current product, which diverge somewhat from the original specification._
