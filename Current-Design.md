@@ -101,10 +101,7 @@ The payload of messages on the streaming server is expressed in [Google Protocol
 
 **Implementation Status**
 * Implemented in nias3-engine/n3: launch-nss.go (server), block.go and block.proto (payload)
-* xxxxx
 
-**To Do**
-* xxxxx
 
 ## Store
 
@@ -120,7 +117,9 @@ The payload of messages on the streaming server is expressed in [Google Protocol
 
 ## Query
 
-???
+GraphQL querying of the Hexastore is not yet implemented. We have noted the presence of positional information in tuple predicates, in order to preserve the structure of the objects those tuples are drawn from. This means that any query which will do more than just round-trip objects to tuples will need to operate on a view model of the Hexastore, which cleanses the predicates.
+
+The Hexastore API exposes a very simple query 
 
 ## Synchronisation
 
@@ -169,21 +168,27 @@ The payload of messages on the streaming server is expressed in [Google Protocol
 
 ???
 
+TODO: Matt, I can't see any evidence of encryption for data in transit between nodes.
+
 ## Privacy
 
-???
+_Not yet implemented._
+
+## Offloading
+
+_Not yet implemented._
 
 ## Integrity
 
 Every message sent and received in peer-to-peer exchanges is made part of a sigchain. There is a sigchain maintained for each author/context pair: each new message in a context by an author is validated against the corresponding sigchain, before being processed further. The sigchains are stored in the Store, and versioned against the CMS Bloom filter.
 
-The payload of every message includes a block ID for the message itself, a timestamp, an Author ID, a hash value, the hash of the preceding message in the sigchain, and a digital signature. 
+The payload of every message includes a block ID for the message itself, a timestamp, an Author ID for the node issuing the message, a hash value, the hash of the preceding message in the sigchain, and a digital signature. 
 
-Nias3-Engine incorporates an encryption service, based on https://github.com/libp2p/go-libp2p-crypto. The service generates public and private keys, if these are not already available, using the [https://en.bitcoin.it/wiki/Elliptic_Curve_Digital_Signature_Algorithm]ECDSA algorithm of Bitcoin. Digital signatures are processed using the n3crypto service.
+Nias3-Engine incorporates an encryption service, based on https://github.com/libp2p/go-libp2p-crypto. The service generates public and private keys, if these are not already available, using the [ECDSA](https://en.bitcoin.it/wiki/Elliptic_Curve_Digital_Signature_Algorithm) algorithm of Bitcoin. Digital signatures are processed using the n3crypto service.
 
-The digital signature of each message payload is generated using the block ID, the Author ID, the payload hash, and the previous message hash, and is encrypted using the private key of the current node. 
+Every message received on the stream is decrypted using the public key of its Author Node, which is included in the payload. Each message payload is then validated against its included digital signature through the public key, to confirm it has not been tampered with, and that it is part of the same sigchain. The local sigchain instance for that author and context then checks that the latest message hash it knows of corresponds to the previous message hash stored in the message payload: this confirms that the payload has been issued by the named author in the named context, and that it has been received in the proper sequence. Once that is confirmed, the message is added to the local sigchain, and sent on to the Hexastore for processing.
 
-Every message received on the stream is decrypted using the public key of its Author Node, which is included in the payload. Each message payload is then validated against its included digital signature through the public key, to confirm it has not been tampered with, and that it is part of the same sigchain. The payload is then added to its local sigchain instance, once the code confirms that the previous message hash stored in the payload corresponds to the latest message hash stored in the local sigchain.
+The digital signature of each message payload sent out is generated using the block ID, the Author ID (i.e. the current node ID), the payload hash, and the previous message hash from the sigchain for the message context. The digital signature is encrypted using the private key of the current node. 
 
 **Implementation Status**
 * Implemented in nias3-engine: n3/block.go (message payload), n3/blockchain.go (sigchain), n3crypto (encryption service)
