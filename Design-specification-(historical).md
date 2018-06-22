@@ -1,3 +1,5 @@
+_This document gives the design specification for NIAS3 as of March 2018; some design decisions have been updated since, and are listed separately._
+
 # Motivation
 The move of the SIF infrastructure specification to REST has been a key enabler for information exchange in the school sector: it is now straightforward for vendors, as SIF REST clients to exchange information with school authorities acting as SIF REST servers. Systemic authorities, which can deploy SIF REST servers, are benefitting from this advance to realise data hubs which are transforming data exchange for those domains.
 
