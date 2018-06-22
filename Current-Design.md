@@ -109,11 +109,11 @@ The Hexastore is currently implemented in [CoreOS Bolt](https://github.com/coreo
 
 Every tuple is stored under seven keys: the six Hexastore permutations of keys, prefixed with context (CSPO, CSOP, CPSO, CPOS, COSP, COPS), and CSP. The store design presupposes that only one object value may be stored for a subject and predicate. Any attempt to store a tuple with a new object but the same subject and predicate is treated as a conflict between the new tuple and the preexisting tuple; if resolved successfully, this results in an update of the tuple.
 
-To ensure that tuple conflicts are resolved efficiently, each new tuple fed to the store is run against a [Count-min sketch](https://en.wikipedia.org/wiki/Count–min_sketch), using [Wei Shen's implementation](github.com/shenwei356/countminsketch), to determine whether it has been seen already. Count-min sketches, like the better-known Bloom filters, track whether an element in a data stream has already been seen, erring on the side of caution. Because they are compressed and need not track the full data structure, count-min sketches can be run in memory, so that the check for duplicates can avoid a database lookup until a collision is actually detected. The count-min sketch is persisted between sessions, and tracks only the current tuple version against the CSP key. (The version increments each time the SPO tuple is updated with a new object.)
+To ensure that tuple conflicts are resolved efficiently, each new tuple fed to the store is run against a [Count-min sketch](https://en.wikipedia.org/wiki/Count–min_sketch), using [Wei Shen's implementation](github.com/shenwei356/countminsketch), to determine whether it has been seen already. Count-min sketches, like the better-known Bloom filters, track whether an element in a data stream has already been seen. They err on the side of caution: they can yield false positives, but they cannot yield false negatives. Because they are compressed and need not track the full data structure, count-min sketches can be run in memory, which makes them faster than database checks. Because they cannot yield false negatives, a check for duplicates using such a filter can avoid a database lookup until a collision is actually detected (but it does need to do the lookup when a collision is detected, to confirm it). The count-min sketch is persisted between sessions, and tracks only the current tuple version against the CSP key. (The version increments each time the SPO tuple is updated with a new object.)
+
+TODO: Matt, the CMS does not store the Lamport clock, but the Lamport clock increment between the two versions; but collision detection compares the CSM value with another Lamport clock. Please confirm that is correct behaviour.
 
 If there is a collision between an existing tuple and a new tuple, the version numbers of the two tuples are compared. A tuple with a later version replaces a tuple with an earlier version. If the two tuple have identical version numbers (the sending node and the receiving node have both updated the same tuple between synchronisation operations), the Hexastore adopts gunDB's strategy of preferring the lexically greater object, so that at least all nodes make a consistent choice of which value to accept.
-
-TODO: Matt, as far as I can tell, these are incremental counters per tuple, not global Lamport clocks; is that safe?
 
 Tuple deletions are modelled through tombstones (see http://thelastpickle.com/blog/2016/07/27/about-deletes-and-tombstones.html). A tuple with an empty object is considered ignorable in Hexastore queries. (Predicates with nil values have not yet been modelled separately, and eventually ignorable tuples may need to have a distinct flag.) If a tuple with a non-empty object is replaced with a tuple with an empty object (i.e. the tuple is to be deleted), the tuple with the empty object is stored in the Hexastore (as a "tombstone" for the deleted value), and is propagated accordingly to all other nodes on the same network. This ensures that the deletion is communicated across the network, since CRDT-based synchronisation between nodes can only involve adding elements to a node, not removing them. 
 
@@ -135,34 +135,30 @@ The Hexastore API described above exposes a very simple query interface to the H
 
 ## Synchronisation
 
+The engine implements a Pure Operation-based CRDT, by restricting its operations to atomic tuples, and using tombstones instead of deletion.
+
+The **Timestamp** is specific to each tuple in a context, and is a counter incremented for each update to that tuple, starting at 1.
+
+The **Boundary function** is trivially implemented: the minimum state for any tuple is its currently stored counter, and the maximum state is infinity. Because of the sigchain, the use of maximum state to prevent malicious updates is unnecessary.
+
+The **Metadata Vector**
+
+Peer-to-Peer Sharing of Metadata
+
+Formulate Update Operations
+
+Pull Data
+
+
+
+
+
 bootstrap.go
 buildhost.go
 node.go
 sync.go
 
 ???
-
-        // create the message-dedupe count min sketch
-        msgCMS, err := n3.NewN3CMS("./msgs.cms")
-        if err != nil {
-                msgCMS.Close()
-                log.Fatal(err)
-        }
-
-        // create/open the default blockchain
-        localBlockchain = n3.NewBlockchain(*context)
-
-        // if truly new, commit the genesis block to the feed
-        bi := localBlockchain.Iterator()
-        b := bi.Next()
-        if b.Data.Subject == "Genesis" {
-                err := sc.Publish("feed", b.Serialize())
-                if err != nil {
-                        log.Println("cannot commit gnensis block to feed: ", err)
-                } else {
-                        log.Println("genesis block committed to feed")
-                }
-        }
 
         if *listenF == 0 {
                 log.Fatal("Please provide a port to bind on with -l")
@@ -180,6 +176,11 @@ sync.go
                 node.ConnectToPeer(*target)
         }
 
+
+**Implementation Status**
+
+**To Do**
+* Implement real boundary function.
 
 ## Encryption
 
