@@ -142,17 +142,19 @@ The **Timestamp** is specific to each tuple in a context, and is a counter incre
 
 The **Boundary function** is trivially implemented: the minimum state for any tuple is its currently stored counter, and the maximum state is infinity. Because of the sigchain, the use of maximum state to prevent malicious updates is unnecessary. Where two candidate updates have the same timestamp (two nodes have done a single update to the same subject/predicate pair between synchronisations), the collision is resolved by preferring the lexicographically greater object; this approach, taken from gunDB, guarantees that collisions will result in consistent state across nodes.
 
+TODO: and max not needed to mininise sunc sync since getting from nats anyway
+
 The **Metadata Vector** is restricted to the identifier of the node.
 
 There is no timestamping of contexts on the node as context metadata: broadcasting all updates across the network makes that redundant. There is no restriction of synchronisation currently to a specific context. Authorisation per context is not currently implemented.
 
-TODO: Matt, I don't see any evidence of constraining synchronisation to a given context.
+TODO: Matt, I don't see any evidence of constraining synchronisation to a given context. WIll do through authz.
 
 Content is exchanged between two nodes through a bidirectional [Libp2p stream](https://github.com/libp2p/go-libp2p-net). Received content from the Libp2p stream is added to the local NATS Stream; outgoing content is fed into the Libp2p stream from the local NATS Stream.
 
-TODO: So all incoming NATS Stream messages are both read and published simultaneously, which means that all nodes receive back from the network updates they have already published on the network?
+TODO: So all incoming NATS Stream messages are both read and published simultaneously, which means that all nodes receive back from the network updates they have already published on the network? No: count min will do it; but the send code has a creator and recipient, it will filter what you sent. Filters things sent on to next person in chain.
 
-
+TODO: Need round robin. Peer store to be persisted. peer stores can talk to other peer stores. Peer stores get more peers out of the box. Want to build list of plausible nodes, and not always connect to the same one. Possibly also drop one for another after an amount of time. Also no fallback if one node is off: IPs change --- command line enable: IPFS provides secure links via a hash id, will disocver, just takes longer (can be very long) (can also discover by ID  + protocol; could define context as a protocol).
 
 ### Joining Network
 
@@ -167,11 +169,6 @@ By default, nias3-engine works on an intranet; if run with `-inet true`, it will
 **Implementation Status**
 * Implemented in nias3-engine/n3: utils.go (fetching free ports), node.go (high-level operations on a node: initialise, connect to peer, open streaming connection to peer), bootstrap.go (connect to initial IPFS nodes for peer-to-peer connection on the open Internet), buildhost.go (set up a node on the peer-to-peer network), sync.go (open synchronisation stream between two nodes)
 
-bootstrap.go
-buildhost.go
-sync.go
-
-
 **To Do**
 * Implement real boundary function.
 
@@ -179,7 +176,7 @@ sync.go
 
 ???
 
-TODO: Matt, I can't see any evidence of encryption for data in transit between nodes.
+TODO: Matt, I can't see any evidence of encryption for data in transit between nodes. p2p out of the box. ephemeral encyrption, and messages are encyrpted and signed.
 
 ## Privacy
 
