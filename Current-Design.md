@@ -139,15 +139,38 @@ The engine implements a Pure Operation-based CRDT, by restricting its operations
 
 The **Timestamp** is specific to each tuple in a context, and is a counter incremented for each update to that tuple, starting at 1.
 
-The **Boundary function** is trivially implemented: the minimum state for any tuple is its currently stored counter, and the maximum state is infinity. Because of the sigchain, the use of maximum state to prevent malicious updates is unnecessary.
+The **Boundary function** is trivially implemented: the minimum state for any tuple is its currently stored counter, and the maximum state is infinity. Because of the sigchain, the use of maximum state to prevent malicious updates is unnecessary. Where two candidate updates have the same timestamp (two nodes have done a single update to the same subject/predicate pair between synchronisations), the collision is resolved by preferring the lexicographically greater object; this approach, taken from gunDB, guarantees that collisions will result in consistent state across nodes.
 
 The **Metadata Vector**
 
+
+The metadata that each node on the network needs to share about its current state is a series of tuples containing the following information:
+
+The identifier of the node
+The context of the node whose state is described (accepting that the data in each node can be segmented into contexts)
+The timestamp of the context on the node, which is the most recent Lamport clock timestamp on a triple within the context on that node
+
+Any two nodes that seek to synchronise on a context need to be aware of each other's context timestamp, so that the less recent node can pull updates from the more recent node-subject to the destination node's boundary function, and the source node authorising access by the destination node.
+
+In addition, nodes need to share information among each other about which nodes are currently authorised to access which contexts.
+
 Peer-to-Peer Sharing of Metadata
+
+(Gossip protocol realisation)
 
 Formulate Update Operations
 
+The other alternative is to switch from gossip to normal network exchange, and to update replicas using a stream of update data. Mesh has a network update overlay, which allows it to move from gossip interaction into consensus mode, upgrading the connection to TCP. Although this is not documented, the actual update exchanges in SSB work through TCP as well.
+
+If a node is designated as having read-only access to the network, then it can consume update operations from other nodes into its hexastore passively, with no further need of state reconciliation. If the node can also alter its own state, it will need to reconcile its state with others', by tracking its own timestamps for data, doing conflict resolution, and posting its own updates to other nodes.
+
 Pull Data
+
+Whether via gossip (SSB) or TCP (Mesh), the synchronisation will take the form of update operations on triples in a feed-which should look identical to the triples update operations that are already being fed into the node's NATS stream as it breaks ingested records down into triples internally. The ingest and synchronisation feeds into NIAS will be treated identically, with backoff in order to allow rollback, and will be subject to the same internal consistency checks.
+
+The synchronisation mechanism is always a pull for information, and not a push; nor do nodes need to listen for updates as a discrete activity (the gossip protocol automates that); this alleviates the burden on nodes having to do networking operations. A request to synchronise can be satisfied by any node on the network that has more recent state, so long as they authorise the receiver to synchronise; that means that no one none needs to be burdened more than the others.
+
+We expect that nodes will join the peer-to-peer network opportunistically, rather than staying online all the time. Nodes will publish state updates whenever is most convenient to them, and will be able to synchronise based on state periodically, without having to manage reconciliations constantly.
 
 
 
