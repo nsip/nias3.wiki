@@ -97,7 +97,7 @@ The API currently writes tuples to the sigchain directly, and reads tuples from 
 
 ## Stream
 
-[NATS.io](https://nats.io) is used as the streaming server, and is how synchronisation messages are fed to the Hexastore. The NIAS3-Engine executable presupposes that an instance of Streaming NATS is already running, and subscribes to that stream; the `run.sh` script included in the distribution launches a Streaming NATS service, on port 4223, before launching the NIAS3-Engine.
+[NATS.io](https://nats.io) is used as the streaming server, and is how synchronisation messages are fed to and from the Hexastore. The NIAS3-Engine executable presupposes that an instance of Streaming NATS is already running, and subscribes to that stream; the `run.sh` script included in the distribution launches a Streaming NATS service, on port 4223, before launching the NIAS3-Engine.
 
 The payload of messages on the streaming server is expressed in [Google Protocol Buffers](https://developers.google.com/protocol-buffers/) for efficiency, and consists of a versioned tuple, a timestamp, and sigchain information.
 
@@ -142,14 +142,13 @@ The **Timestamp** is specific to each tuple in a context, and is a counter incre
 
 The **Boundary function** is trivially implemented: the minimum state for any tuple is its currently stored counter, and the maximum state is infinity. Because of the sigchain, the use of maximum state to prevent malicious updates is unnecessary. Where two candidate updates have the same timestamp (two nodes have done a single update to the same subject/predicate pair between synchronisations), the collision is resolved by preferring the lexicographically greater object; this approach, taken from gunDB, guarantees that collisions will result in consistent state across nodes.
 
-The **Metadata Vector** is restricted to:
+The **Metadata Vector** is restricted to the identifier of the node.
 
-* The identifier of the node
-* The context of the node whose state is described (accepting that the data in each node can be segmented into contexts)
+There is no timestamping of contexts on the node as context metadata: broadcasting all updates across the network makes that redundant. There is no restriction of synchronisation currently to a specific context. Authorisation per context is not currently implemented.
 
-There is no timestamping of contexts on the node as context metadata: broadcasting all updates across the network makes that redundant. Authorisation per context is not currently implemented.
+TODO: Matt, I don't see any evidence of constraining synchronisation to a given context.
 
-Content is exchanged between two nodes through a bidirectional [https://github.com/libp2p/go-libp2p-net](Libp2p stream). Received content from the Libp2p stream is added to the local NATS Stream; outgoing content is fed into the Libp2p stream from the local NATS Stream.
+Content is exchanged between two nodes through a bidirectional [Libp2p stream](https://github.com/libp2p/go-libp2p-net). Received content from the Libp2p stream is added to the local NATS Stream; outgoing content is fed into the Libp2p stream from the local NATS Stream.
 
 TODO: So all incoming NATS Stream messages are both read and published simultaneously, which means that all nodes receive back from the network updates they have already published on the network?
 
