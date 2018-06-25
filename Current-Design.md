@@ -62,13 +62,13 @@ The nias3/xml2triples module communicates with Nias3-Engine via a REST API expos
 * Communication of triples with Nias3-Engine via Nias3-Engine REST API
 
 **To Do**
-* Use of enhancements to the Nias3-Engine REST API (multiple objects per payload, restriction to context, flow control)
+* Use of enhancements to the Nias3-Engine REST API (multiple objects per payload, restriction to Context, flow control)
 * Use of more efficient channel to Nias3-Engine
 * Extension to generic XML, generic JSON, generic CSV
 
 ## Hexastore API
 
-Nias3-Engine exposes an API which allows clients to feed tuples into the Hexastore, and read tuples from the Hexastore. The API is currently implemented in REST, and may change significantly in future operations. The API is not intended to be accessed by external clients.
+Nias3-Engine exposes an API which allows clients to feed tuples into the Hexastore, and read tuples from the Hexastore. The API is currently implemented in REST, and may change significantly in future operations. The API is not intended to be accessed by external clients. The port for the API is configured as the `-webport` command line argument of nias-engine/app/n3/n3, and is set by default to `:1340`. The Context for the API is configured as the `-context` command line argument of nias-engine/app/n3/n3, and is set by default to `SIF`.
 
 The API currently consists of the following:
 * `POST /tuple` : post a single tuple. 
@@ -89,6 +89,7 @@ The API currently writes tuples to the sigchain directly, and reads tuples from 
 
 **To Do**
 * Use of more efficient channel than REST
+* API ranging across multiple Contexts
 * Restriction of queries to a nominated Context
 * Multiple tuples in response payloads
 * Write to stream instead of sigchain
@@ -96,7 +97,7 @@ The API currently writes tuples to the sigchain directly, and reads tuples from 
 
 ## Stream
 
-[NATS.io](https://nats.io) is used as the streaming server, and is how synchronisation messages are fed to the Hexastore.
+[NATS.io](https://nats.io) is used as the streaming server, and is how synchronisation messages are fed to the Hexastore. The NIAS3-Engine executable presupposes that an instance of Streaming NATS is already running, and subscribes to that stream; the `run.sh` script included in the distribution launches a Streaming NATS service, on port 4223, before launching the NIAS3-Engine.
 
 The payload of messages on the streaming server is expressed in [Google Protocol Buffers](https://developers.google.com/protocol-buffers/) for efficiency, and consists of a versioned tuple, a timestamp, and sigchain information.
 
@@ -129,78 +130,48 @@ Whenever a tuple is updated in the Hexastore, whether with a new object value or
 
 ## Query
 
-GraphQL querying of the Hexastore is not yet implemented. We have noted the presence of positional information in tuple predicates, in order to preserve the structure of the objects those tuples are drawn from. This means that any query which will do more than just round-trip objects to tuples will need to operate on a view model of the Hexastore, which cleanses the predicates.
+GraphQL querying of the Hexastore is not yet implemented. We have noted the presence of positional information in tuple predicates, in order to preserve the structure of the objects those tuples are drawn from. This means that any query which will do more than just round-trip objects to tuples will need to operate on a view model of the Hexastore, which cleanses the predicates. We anticipate providing view models through [Redis](https://redis.io) and [FoundationDB](https://github.com/apple/foundationdb).
 
 The Hexastore API described above exposes a very simple query interface to the Hexastore, driven by Hexastore key prefixes; queries by the starting node of predicate alone, for example, are used to populate all objects matching an SIF object type, since the first component of the predicate for SIF tuples is the object name.
 
 ## Synchronisation
 
-The engine implements a Pure Operation-based CRDT, by restricting its operations to atomic tuples, and using tombstones instead of deletion.
+The engine implements a Pure Operation-based CRDT, by restricting its operations to atomic tuples, and using tombstones instead of deletion. Unlike the design spec, there is no use of a Gossip protocol, to discover whether any two nodes should be synchronising with each other: all tuples updates are broadcast throughout the network in the current implementation. There is no provision currently for read-only nodes.
 
 The **Timestamp** is specific to each tuple in a context, and is a counter incremented for each update to that tuple, starting at 1.
 
 The **Boundary function** is trivially implemented: the minimum state for any tuple is its currently stored counter, and the maximum state is infinity. Because of the sigchain, the use of maximum state to prevent malicious updates is unnecessary. Where two candidate updates have the same timestamp (two nodes have done a single update to the same subject/predicate pair between synchronisations), the collision is resolved by preferring the lexicographically greater object; this approach, taken from gunDB, guarantees that collisions will result in consistent state across nodes.
 
-The **Metadata Vector**
+The **Metadata Vector** is restricted to:
 
+* The identifier of the node
+* The context of the node whose state is described (accepting that the data in each node can be segmented into contexts)
 
-The metadata that each node on the network needs to share about its current state is a series of tuples containing the following information:
+There is no timestamping of contexts on the node as context metadata: broadcasting all updates across the network makes that redundant. Authorisation per context is not currently implemented.
 
-The identifier of the node
-The context of the node whose state is described (accepting that the data in each node can be segmented into contexts)
-The timestamp of the context on the node, which is the most recent Lamport clock timestamp on a triple within the context on that node
+Content is exchanged between two nodes through a bidirectional [https://github.com/libp2p/go-libp2p-net](Libp2p stream). Received content from the Libp2p stream is added to the local NATS Stream; outgoing content is fed into the Libp2p stream from the local NATS Stream.
 
-Any two nodes that seek to synchronise on a context need to be aware of each other's context timestamp, so that the less recent node can pull updates from the more recent node-subject to the destination node's boundary function, and the source node authorising access by the destination node.
-
-In addition, nodes need to share information among each other about which nodes are currently authorised to access which contexts.
-
-Peer-to-Peer Sharing of Metadata
-
-(Gossip protocol realisation)
-
-Formulate Update Operations
-
-The other alternative is to switch from gossip to normal network exchange, and to update replicas using a stream of update data. Mesh has a network update overlay, which allows it to move from gossip interaction into consensus mode, upgrading the connection to TCP. Although this is not documented, the actual update exchanges in SSB work through TCP as well.
-
-If a node is designated as having read-only access to the network, then it can consume update operations from other nodes into its hexastore passively, with no further need of state reconciliation. If the node can also alter its own state, it will need to reconcile its state with others', by tracking its own timestamps for data, doing conflict resolution, and posting its own updates to other nodes.
-
-Pull Data
-
-Whether via gossip (SSB) or TCP (Mesh), the synchronisation will take the form of update operations on triples in a feed-which should look identical to the triples update operations that are already being fed into the node's NATS stream as it breaks ingested records down into triples internally. The ingest and synchronisation feeds into NIAS will be treated identically, with backoff in order to allow rollback, and will be subject to the same internal consistency checks.
-
-The synchronisation mechanism is always a pull for information, and not a push; nor do nodes need to listen for updates as a discrete activity (the gossip protocol automates that); this alleviates the burden on nodes having to do networking operations. A request to synchronise can be satisfied by any node on the network that has more recent state, so long as they authorise the receiver to synchronise; that means that no one none needs to be burdened more than the others.
-
-We expect that nodes will join the peer-to-peer network opportunistically, rather than staying online all the time. Nodes will publish state updates whenever is most convenient to them, and will be able to synchronise based on state periodically, without having to manage reconciliations constantly.
+TODO: So all incoming NATS Stream messages are both read and published simultaneously, which means that all nodes receive back from the network updates they have already published on the network?
 
 
 
+### Joining Network
 
+Although the implementation does not use Gossip, nodes still join a Nias3 network by connecting to one other node already on a network: it will receive all updates on other nodes on the network as updates passed on through that initial node.  The addresses of peer nodes that a node is connecting to are stored in a [Peer Store](github.com/libp2p/go-libp2p-peerstore). There is no provision for a node to connect directly to multiple other nodes in the current implementation, but that functionality can be added readily, since the Peer Store can store details for multiple nodes (and multiple nodes are already used for connecting to IPFS on the Open Internet).
+
+By default, starting up nias3-engine sets up a new network; if run with `-d TARGET`, nias3-engine requests admission into a network that the TARGET node is already part of. (TARGET is specified by IP and port; only the port is needed if nias3-engine is run on an intranet.) In joining a network, the node formulates multiaddr addresses that it can be reached on, and announces them on startup. The node's identifier on the network is a hash of its public key. The authorisation process for a node to join a network is not currently implemented: all requests to join a network are approved.
+
+### Networking
+
+By default, nias3-engine works on an intranet; if run with `-inet true`, it will also access nodes on the open Internet. nias-3 engine operates on a port configured through `-l PORT`. Nodes are addressed through [multiaddr](https://github.com/multiformats/go-multiaddr). Peer-to-peer connectivity is via the library [Libp2p](https://github.com/libp2p/go-libp2p), and is bootstrapped on the Open Internet using the [IPFS](https://ipfs.io) network.
+
+**Implementation Status**
+* Implemented in nias3-engine/n3: utils.go (fetching free ports), node.go (high-level operations on a node: initialise, connect to peer, open streaming connection to peer), bootstrap.go (connect to initial IPFS nodes for peer-to-peer connection on the open Internet), buildhost.go (set up a node on the peer-to-peer network), sync.go (open synchronisation stream between two nodes)
 
 bootstrap.go
 buildhost.go
-node.go
 sync.go
 
-???
-
-        if *listenF == 0 {
-                log.Fatal("Please provide a port to bind on with -l")
-        }
-
-        log.Println("starting p2p node")
-
-        // Make a node that listens on the given port for multiaddress:
-        // will listen on all local network interfaces
-        // if --inet then will also connect to external interface
-        node := n3.NewNode(*listenF, *inet, msgCMS)
-
-        // connect to remote peer if supplied
-        if *target != "" {
-                node.ConnectToPeer(*target)
-        }
-
-
-**Implementation Status**
 
 **To Do**
 * Implement real boundary function.
