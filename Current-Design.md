@@ -97,7 +97,9 @@ The API currently writes tuples to the sigchain directly, and reads tuples from 
 
 ## Stream
 
-[NATS.io](https://nats.io) is used as the streaming server, and is how synchronisation messages are fed to and from the Hexastore. The NIAS3-Engine executable presupposes that an instance of Streaming NATS is already running, and subscribes to that stream; the `run.sh` script included in the distribution launches a Streaming NATS service, on port 4223, before launching the NIAS3-Engine.
+[NATS.io](https://nats.io) is used as the streaming server, and is how synchronisation messages are fed to and from the Hexastore. Any incoming synchronisation message, and any message received by the local API or file dropbox, appears in the streaming server, which feeds it to the Store. Any message in the feed that originates with the current author (that is, with the local API or file dropbox) is output to the synchronisation stream.
+
+The NIAS3-Engine executable presupposes that an instance of Streaming NATS is already running, and subscribes to that stream; the `run.sh` script included in the distribution launches a Streaming NATS service, on port 4223, before launching the NIAS3-Engine.
 
 The payload of messages on the streaming server is expressed in [Google Protocol Buffers](https://developers.google.com/protocol-buffers/) for efficiency, and consists of a versioned tuple, a timestamp, and sigchain information.
 
@@ -112,13 +114,11 @@ Every tuple is stored under seven keys: the six Hexastore permutations of keys, 
 
 To ensure that tuple conflicts are resolved efficiently, each new tuple fed to the store is run against a [Count-min sketch](https://en.wikipedia.org/wiki/Count–min_sketch), using [Wei Shen's implementation](github.com/shenwei356/countminsketch), to determine whether it has been seen already. Count-min sketches, like the better-known Bloom filters, track whether an element in a data stream has already been seen. They err on the side of caution: they can yield false positives, but they cannot yield false negatives. Because they are compressed and need not track the full data structure, count-min sketches can be run in memory, which makes them faster than database checks. Because they cannot yield false negatives, a check for duplicates using such a filter can avoid a database lookup until a collision is actually detected (but it does need to do the lookup when a collision is detected, to confirm it). The count-min sketch is persisted between sessions, and tracks only the current tuple version against the CSP key. (The version increments each time the SPO tuple is updated with a new object.)
 
-TODO: Matt, the CMS does not store the Lamport clock, but the Lamport clock increment between the two versions; but collision detection compares the CSM value with another Lamport clock. Please confirm that is correct behaviour.
-
 If there is a collision between an existing tuple and a new tuple, the version numbers of the two tuples are compared. A tuple with a later version replaces a tuple with an earlier version. If the two tuple have identical version numbers (the sending node and the receiving node have both updated the same tuple between synchronisation operations), the Hexastore adopts gunDB's strategy of preferring the lexically greater object, so that at least all nodes make a consistent choice of which value to accept.
 
-Tuple deletions are modelled through tombstones (see http://thelastpickle.com/blog/2016/07/27/about-deletes-and-tombstones.html). A tuple with an empty object is considered ignorable in Hexastore queries. (Predicates with nil values have not yet been modelled separately, and eventually ignorable tuples may need to have a distinct flag.) If a tuple with a non-empty object is replaced with a tuple with an empty object (i.e. the tuple is to be deleted), the tuple with the empty object is stored in the Hexastore (as a "tombstone" for the deleted value), and is propagated accordingly to all other nodes on the same network. This ensures that the deletion is communicated across the network, since CRDT-based synchronisation between nodes can only involve adding elements to a node, not removing them. 
+Tuple deletions are modelled through tombstones (see http://thelastpickle.com/blog/2016/07/27/about-deletes-and-tombstones.html). A tuple with an empty object is considered ignorable in Hexastore queries. (Predicates with nil values have not yet been modelled separately, and eventually ignorable tuples may need to have a distinct flag.) If a tuple with a non-empty object is replaced with a tuple with an empty object (i.e. the tuple is to be deleted), the tuple with the empty object is stored in the Hexastore (as a "tombstone" for the deleted value), and is propagated accordingly to all other nodes on the same network. This ensures that the deletion is communicated across the network, since Pure CRDT-based synchronisation between nodes can only involve additive changes. 
 
-Whenever a tuple is updated in the Hexastore, whether with a new object value or a blank object value, the keys of the original tuple are removed from the Hexastore: this blocks any attempts to retrieve a tuple under the original tuple keys. The original tuple is not discarded, but is moved to an archival instance, with its subject changed, and only under an SPO key (so the original tuple can no longer be retrieved by they keys it was previously accessible through). This code prefixes the subject in the keys for the archived tuple with a timestamp. 
+Whenever a tuple is updated in the Hexastore, whether with a new object value or a blank object value, the keys of the original tuple are removed from the Hexastore: this blocks any attempts to retrieve a tuple under the original tuple keys. The original tuple is not discarded, but is moved to an archival instance, with its subject changed, and only under an SPO key (so the original tuple can no longer be retrieved by keys it was previously accessible through). This code prefixes the subject in the keys for the archived tuple with a timestamp. 
 
 **Implementation Status**
 * Implemented in nias3-engine/n3: hexastore.go (Bolt Hexastore), count-min-sketch.go (Count-min sketch), block.go (Hexastore keys)
@@ -134,31 +134,33 @@ GraphQL querying of the Hexastore is not yet implemented. We have noted the pres
 
 The Hexastore API described above exposes a very simple query interface to the Hexastore, driven by Hexastore key prefixes; queries by the starting node of predicate alone, for example, are used to populate all objects matching an SIF object type, since the first component of the predicate for SIF tuples is the object name.
 
+**Implementation Status**
+* _Not Implemented_
+
+** To Do**
+* Redis View Model
+* FoundationDV View Model
+* Custom SIF join queries for NSW project: TimeTableSubject => TeachingGroup => StudentPersonal, Time Table Subject => TeachingGroup => StaffPersonal
+
 ## Synchronisation
 
-The engine implements a Pure Operation-based CRDT, by restricting its operations to atomic tuples, and using tombstones instead of deletion. Unlike the design spec, there is no use of a Gossip protocol, to discover whether any two nodes should be synchronising with each other: all tuples updates are broadcast throughout the network in the current implementation. There is no provision currently for read-only nodes.
+The engine implements a Pure Operation-based CRDT, by restricting its operations to atomic tuples, and creating tombstones instead of deleting entries. Unlike the design spec, there is no use of a Gossip protocol, to discover whether any two nodes should be synchronising with each other: all tuple updates are broadcast throughout the network in the current implementation. There is no provision currently for read-only nodes.
 
 The **Timestamp** is specific to each tuple in a context, and is a counter incremented for each update to that tuple, starting at 1.
 
-The **Boundary function** is trivially implemented: the minimum state for any tuple is its currently stored counter, and the maximum state is infinity. Because of the sigchain, the use of maximum state to prevent malicious updates is unnecessary. Where two candidate updates have the same timestamp (two nodes have done a single update to the same subject/predicate pair between synchronisations), the collision is resolved by preferring the lexicographically greater object; this approach, taken from gunDB, guarantees that collisions will result in consistent state across nodes.
+The **Boundary function** is trivially implemented: the minimum state for any tuple is its currently stored counter, and the maximum state is infinity. Because of the sigchain, the use of maximum state to prevent malicious updates is unnecessary. Because all updates are broadcast to all nodes and there is no state update minimisation, there is also no need for a maximum state to minimise the number of exchanges between nodes: all updates are stored on the local stream.
 
-TODO: and max not needed to mininise sunc sync since getting from nats anyway
+Where two candidate updates have the same timestamp (two nodes have done a single update to the same subject/predicate pair between synchronisations), the collision is resolved by preferring the lexicographically greater object. This approach, taken from gunDB, guarantees that collisions will result in consistent state across nodes.
 
 The **Metadata Vector** is restricted to the identifier of the node.
 
-There is no timestamping of contexts on the node as context metadata: broadcasting all updates across the network makes that redundant. There is no restriction of synchronisation currently to a specific context. Authorisation per context is not currently implemented.
+There is no timestamping of contexts on the node as context metadata: broadcasting all updates across the network makes that redundant. Authorisation per context is not currently implemented. There is no restriction of synchronisation currently to a specific context; restriction to context will be done through authorisation per context, and may additionally be handled at a lower level by specifying the context as part of the protocol for the Libp2p stream between two nodes (which in effect includes the context in the node namespace).
 
-TODO: Matt, I don't see any evidence of constraining synchronisation to a given context. WIll do through authz.
-
-Content is exchanged between two nodes through a bidirectional [Libp2p stream](https://github.com/libp2p/go-libp2p-net). Received content from the Libp2p stream is added to the local NATS Stream; outgoing content is fed into the Libp2p stream from the local NATS Stream.
-
-TODO: So all incoming NATS Stream messages are both read and published simultaneously, which means that all nodes receive back from the network updates they have already published on the network? No: count min will do it; but the send code has a creator and recipient, it will filter what you sent. Filters things sent on to next person in chain.
-
-TODO: Need round robin. Peer store to be persisted. peer stores can talk to other peer stores. Peer stores get more peers out of the box. Want to build list of plausible nodes, and not always connect to the same one. Possibly also drop one for another after an amount of time. Also no fallback if one node is off: IPs change --- command line enable: IPFS provides secure links via a hash id, will disocver, just takes longer (can be very long) (can also discover by ID  + protocol; could define context as a protocol).
+Content is exchanged between two nodes through a bidirectional [Libp2p stream](https://github.com/libp2p/go-libp2p-net). Received content from the Libp2p stream is added to the local NATS Stream. Outgoing content is fed into the Libp2p stream from the local NATS Stream. (Outgoing content filters out any messages created by or received from a remote peer, so it is limited to messages created locally. A separate CMS filter is also used, to prevent sending the same message twice to the same filter.)
 
 ### Joining Network
 
-Although the implementation does not use Gossip, nodes still join a Nias3 network by connecting to one other node already on a network: it will receive all updates on other nodes on the network as updates passed on through that initial node.  The addresses of peer nodes that a node is connecting to are stored in a [Peer Store](github.com/libp2p/go-libp2p-peerstore). There is no provision for a node to connect directly to multiple other nodes in the current implementation, but that functionality can be added readily, since the Peer Store can store details for multiple nodes (and multiple nodes are already used for connecting to IPFS on the Open Internet).
+Although the implementation does not use Gossip, nodes still join a Nias3 network by connecting to one other node already on a network: it will receive all updates on other nodes on the network as updates passed on through that initial node.  The addresses of peer nodes that a node is connecting to are stored in a [Peer Store](github.com/libp2p/go-libp2p-peerstore). There is no provision for a node to connect directly to multiple other nodes in the current implementation, but the Peer Store can store details for multiple nodes, and multiple nodes are already used for connecting to IPFS on the Open Internet; so the Peer Store will obtain details of other nodes on an Open Internet network as a matter of course.
 
 By default, starting up nias3-engine sets up a new network; if run with `-d TARGET`, nias3-engine requests admission into a network that the TARGET node is already part of. (TARGET is specified by IP and port; only the port is needed if nias3-engine is run on an intranet.) In joining a network, the node formulates multiaddr addresses that it can be reached on, and announces them on startup. The node's identifier on the network is a hash of its public key. The authorisation process for a node to join a network is not currently implemented: all requests to join a network are approved.
 
@@ -171,12 +173,17 @@ By default, nias3-engine works on an intranet; if run with `-inet true`, it will
 
 **To Do**
 * Implement real boundary function.
+* Persist Peer Store between sessions
+* Round-Robin the primary peer that the node connects to on launch
+* Potentially: swap out the primary peer node periodically
+* Use secure link to node, via discovery by Hash Id, as fallback to deal with IP address change
+* Add node protocol to node Hash ID, for node discovery (can be used to address specific contexts)
 
 ## Encryption
 
-???
+Messages exchanged between nodes are digitally signed; they are encrypted in transit using ephemeral encryption supplied by Libp2p.
 
-TODO: Matt, I can't see any evidence of encryption for data in transit between nodes. p2p out of the box. ephemeral encyrption, and messages are encyrpted and signed.
+TODO: Matt, have tried and failed to identify what the encryption scheme in transit is in our instance, and I don't see the payloads are being encrypted before being sent out,  just signed.
 
 ## Privacy
 
