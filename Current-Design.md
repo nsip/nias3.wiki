@@ -173,7 +173,6 @@ By default, nias3-engine works on an intranet; if run with `-inet true`, it will
 
 **To Do**
 * Implement real boundary function.
-* Persist Peer Store between sessions
 * Round-Robin the primary peer that the node connects to on launch
 * Potentially: swap out the primary peer node periodically
 * Use secure link to node, via discovery by Hash Id, as fallback to deal with IP address change
