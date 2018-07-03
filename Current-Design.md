@@ -137,7 +137,7 @@ The Hexastore API described above exposes a very simple query interface to the H
 **Implementation Status**
 * _Not Implemented_
 
-** To Do**
+**To Do**
 * Redis View Model
 * FoundationDV View Model
 * Custom SIF join queries for NSW project: TimeTableSubject => TeachingGroup => StudentPersonal, Time Table Subject => TeachingGroup => StaffPersonal
