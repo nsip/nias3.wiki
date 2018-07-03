@@ -92,7 +92,6 @@ The API currently writes tuples to the sigchain directly, and reads tuples from 
 * API ranging across multiple Contexts
 * Restriction of queries to a nominated Context
 * Multiple tuples in response payloads
-* Write to stream instead of sigchain
 * Authorisation and authentication
 
 ## Stream
