@@ -62,7 +62,7 @@ The nias3/xml2triples module communicates with Nias3-Engine via a REST API expos
 * Communication of triples with Nias3-Engine via Nias3-Engine REST API
 
 **To Do**
-* Use of enhancements to the Nias3-Engine REST API (multiple objects per payload, restriction to Context, flow control)
+* Use of enhancements to the Nias3-Engine REST API (restriction to Context, flow control)
 * Use of more efficient channel to Nias3-Engine
 * Extension to generic XML, generic JSON, generic CSV
 
@@ -73,6 +73,8 @@ Nias3-Engine exposes an API which allows clients to feed tuples into the Hexasto
 The API currently consists of the following:
 * `POST /tuple` : post a single tuple. 
   * Tuples are in JSON, in the form `{Context: ..., Subject: ..., Predicate: ..., Object: ...}`
+* `POST /tuples` : post multiple tuple. 
+  * Tuples are a JSON array, in the form `[{Context: ..., Subject: ..., Predicate: ..., Object: ...}...]`
 * `GET /tuple/:key` : return the tuple stored under the key prefix `:key` on the hexastore. 
   * Tuples are returned as in JSON, as a list of tuples in the same format as for `POST /tuple`.
   * Key prefixes are URL-encoded, and are in the format `x:"X"`, `x:"X" y:"Y"`, or `x:"X", y:"Y", z:"Z"`, where `x`, `y` and `z` are one of `s`, `p`, or `o` (subject, predicate, object; the Hexastore uses all possible permutations), and `X`, `Y`, `Z` are the corresponding values. For example `o:"Smith" p:"StaffPersonal.PersonInfo.Name.FamilyName" ` will return all tuples in the Hexastore with a predicate corresponding to XPath `/StaffPersonal/PersonInfo/Name/FamilyName` and an object with the value `Smith`. (The results will include the subject of those tuples, which are the GUIDs of the SIF objects involved.)
@@ -81,7 +83,7 @@ The API currently consists of the following:
   * Note that values in keys are quoted (to prevent ambiguity), which means any instances of quotation marks within those values need to be escaped. The code expects the behaviour of [strconv.Quote and strconv.Unquote](https://golang.org/pkg/strconv/) for key values. 
 * `GET /HasKey/:key` : return HTTP 200 if `:key` is present as a key prefix on the hexastore; else return HTTP 404.
 
-The API currently writes tuples to the sigchain directly, and reads tuples from the hexastore. The API behaviour will need to be modified to write tuples to the stream feed.
+The current code includes two on-the-metal queries, `kla2student?kla=x&yrlvl=y` and `kla2staff?kla=x&yrlvl=y`, mapping a Key Learning Area to the students and staff studying those subjects, via joining of the SchoolCourseInfo, TimeTableSubject, TeachingGroup and StudentPersonal/StaffPersonal objects. These are ad hoc queries, and the scalable model for queries is intended to be a distinct Query view of the hexastore.
 
 **Implementation Status**
 * Implemented in nias3-engine/n3/webserver.go
@@ -91,7 +93,6 @@ The API currently writes tuples to the sigchain directly, and reads tuples from 
 * Use of more efficient channel than REST
 * API ranging across multiple Contexts
 * Restriction of queries to a nominated Context
-* Multiple tuples in response payloads
 * Authorisation and authentication
 
 ## Stream
@@ -139,7 +140,6 @@ The Hexastore API described above exposes a very simple query interface to the H
 **To Do**
 * Redis View Model
 * FoundationDV View Model
-* Custom SIF join queries for NSW project: TimeTableSubject => TeachingGroup => StudentPersonal, Time Table Subject => TeachingGroup => StaffPersonal
 
 ## Synchronisation
 
