@@ -183,6 +183,10 @@ Messages exchanged between nodes are digitally signed; they are encrypted in tra
 
 TODO: Matt, have tried and failed to identify what the encryption scheme in transit is in our instance, and I don't see the payloads are being encrypted before being sent out,  just signed.
 
+[MF]By default all p2p hosts (the outer abstraction for a p2p participant ) inherit the default _secio_ security handler; it has to be explicitly disabled, and is applied by default.
+Full details here: [https://github.com/libp2p/go-libp2p-secio](https://github.com/libp2p/go-libp2p-secio)  
+
+
 ## Privacy
 
 _Not yet implemented._
