@@ -23,8 +23,9 @@ The system has a conventional SIF/REST endpoint, and a dropbox mode for ingestin
 **Implementation Status**
 
 * Implemented in nias3/webserver
-* SIF Server: GET ONE, GET MANY, PUT ONE (with partial object replacement), PUT ONE (with full object replacement), POST ONE, DELETE ONE
+* SIF Server: GET ONE, GET MANY, PUT ONE (with partial object replacement), PUT ONE (with full object replacement), POST ONE, DELETE ONE, PUT MANY, POST MANY, DELETE MANY
 * SIF Client: GET MANY
+* Content negotiation: Goessner JSON (GET)
 * Dropbox: SIF documents: Create
 
 **To Do**
@@ -32,7 +33,6 @@ The system has a conventional SIF/REST endpoint, and a dropbox mode for ingestin
 * Dropbox: SIF documents: Update
 * Dropbox: Other formats
 * SIF Server: Paging
-* SIF Server: PUT MANY, POST MANY, DELETE MANY
 * SIF Server: Authentication & Authorisation
 * REST Server: Other formats
 
@@ -83,14 +83,14 @@ The API currently consists of the following:
   * Note that values in keys are quoted (to prevent ambiguity), which means any instances of quotation marks within those values need to be escaped. The code expects the behaviour of [strconv.Quote and strconv.Unquote](https://golang.org/pkg/strconv/) for key values. 
 * `GET /HasKey/:key` : return HTTP 200 if `:key` is present as a key prefix on the hexastore; else return HTTP 404.
 
-The current code includes two on-the-metal queries, `kla2student?kla=x&yrlvl=y` and `kla2staff?kla=x&yrlvl=y`, mapping a Key Learning Area to the students and staff studying those subjects, via joining of the SchoolCourseInfo, TimeTableSubject, TeachingGroup and StudentPersonal/StaffPersonal objects. These are ad hoc queries, and the scalable model for queries is intended to be a distinct Query view of the hexastore.
+The current code includes a few on-the-metal queries, such as `kla2student?kla=x&yrlvl=y` and `kla2staff?kla=x&yrlvl=y`, mapping a Key Learning Area to the students and staff studying those subjects, via joining of the SchoolCourseInfo, TimeTableSubject, TeachingGroup and StudentPersonal/StaffPersonal objects. These are ad hoc queries, and the scalable model for queries is intended to be a distinct Query view of the hexastore.
 
 **Implementation Status**
 * Implemented in nias3-engine/n3/webserver.go
-* Implemented requests listed above
+* Implemented requests listed above, as asynchronous parallelised requests
 
 **To Do**
-* Use of more efficient channel than REST
+* Use of more efficient channel than HTTP REST. (HTTPS investigated, but is not faster when requests are parallelised.)
 * API ranging across multiple Contexts
 * Restriction of queries to a nominated Context
 * Authorisation and authentication
@@ -99,9 +99,15 @@ The current code includes two on-the-metal queries, `kla2student?kla=x&yrlvl=y` 
 
 [NATS.io](https://nats.io) is used as the streaming server, and is how synchronisation messages are fed to and from the Hexastore. Any incoming synchronisation message, and any message received by the local API or file dropbox, appears in the streaming server, which feeds it to the Store. Any message in the feed that originates with the current author (that is, with the local API or file dropbox) is output to the synchronisation stream.
 
+Two streams are currently in place:
+* The first, "feed", receives incoming tuples, and runs them through a [Count-Min Sketch](https://en.wikipedia.org/wiki/Count–min_sketch), to guess whether a tuple with the same SP value has already been seen, and whether it is more recent than what has already been stored locally. If the tuple passes the filter, it passes on to "filterfeed". If a tuple with the same SP has already been seen, a delete instruction is issued for whichever SPO value is currently stored, before the new SPO value is put.
+* The second, "filterfeed", gathers tuples to be posted in batches (currently per 100ms), for efficiency. The batch is first sorted by SP then sequence number; all but the first delete and final put are ignored. If the first tuple is a delete, the current stored SPO value is retrieved, and the Hexastore permutations of SPO are deleted as keys. If the final tuple is a put, the Hexastore permutations of SPO are stored as keys.
+
 The NIAS3-Engine executable presupposes that an instance of Streaming NATS is already running, and subscribes to that stream; the `run.sh` script included in the distribution launches a Streaming NATS service, on port 4223, before launching the NIAS3-Engine.
 
 The payload of messages on the streaming server is expressed in [Google Protocol Buffers](https://developers.google.com/protocol-buffers/) for efficiency, and consists of a versioned tuple, a timestamp, and sigchain information.
+
+Synchronous publishing is used to  streaming server
 
 **Implementation Status**
 * Implemented in nias3-engine/n3: launch-nss.go (server), stan-config.go (server configuration), block.go and block.proto (payload)
