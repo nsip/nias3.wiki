@@ -100,27 +100,33 @@ The current code includes a few on-the-metal queries, such as `kla2student?kla=x
 [NATS.io](https://nats.io) is used as the streaming server, and is how synchronisation messages are fed to and from the Hexastore. Any incoming synchronisation message, and any message received by the local API or file dropbox, appears in the streaming server, which feeds it to the Store. Any message in the feed that originates with the current author (that is, with the local API or file dropbox) is output to the synchronisation stream.
 
 Two streams are currently in place:
-* The first, "feed", receives incoming tuples, and runs them through a [Count-Min Sketch](https://en.wikipedia.org/wiki/Count–min_sketch), to guess whether a tuple with the same SP value has already been seen, and whether it is more recent than what has already been stored locally. If the tuple passes the filter, it passes on to "filterfeed". If a tuple with the same SP has already been seen, a delete instruction is issued for whichever SPO value is currently stored, before the new SPO value is put.
-* The second, "filterfeed", gathers tuples to be posted in batches (currently per 100ms), for efficiency. The batch is first sorted by SP then sequence number; all but the first delete and final put are ignored. If the first tuple is a delete, the current stored SPO value is retrieved, and the Hexastore permutations of SPO are deleted as keys. If the final tuple is a put, the Hexastore permutations of SPO are stored as keys.
+* The first, "feed", receives incoming tuples, and runs them through a [Count-Min Sketch](https://en.wikipedia.org/wiki/Count–min_sketch), to guess whether a tuple with the same SP value has already been seen, and whether it is more recent than what has already been stored locally. (See more complete discussion below.) If the tuple passes the filter, it passes on to "filterfeed". If a tuple with the same SP has already been seen, a delete instruction is issued for whichever SPO value is currently stored, before the new SPO value is put.
+* The second, "filterfeed", gathers tuples to be posted in batches (currently per 100ms), for efficiency. The batch is first sorted by SP then sequence number; all but the first delete and final put are ignored. If the first tuple is a delete, the current stored SPO value is retrieved, and the Hexastore permutations of SPO are deleted as keys. If the final tuple is a put, the Hexastore permutations of SPO are stored as keys. The resulting commands are then sorted in key then timestamp order, before being written to the database (as random-access writing is much slower than random-access reading for BTree-based databases).
 
 The NIAS3-Engine executable presupposes that an instance of Streaming NATS is already running, and subscribes to that stream; the `run.sh` script included in the distribution launches a Streaming NATS service, on port 4223, before launching the NIAS3-Engine.
 
 The payload of messages on the streaming server is expressed in [Google Protocol Buffers](https://developers.google.com/protocol-buffers/) for efficiency, and consists of a versioned tuple, a timestamp, and sigchain information.
 
-Synchronous publishing is used to  streaming server
+Synchronous publishing is used to publish to NATS streams. Asynchronous publishing is significantly faster (62 sec vs 17 sec for 80k tuples), but does not preserve the sequence order of tuples on the stream; the ordering of tuples would need to be maintained on the STAN client, batches would need to be sorted by sequence before processing, and batches cannot be processed if they have any gaps in their sequence. This behaviour can be implemented, but we are currently not proceeding with it.
 
 **Implementation Status**
 * Implemented in nias3-engine/n3: launch-nss.go (server), stan-config.go (server configuration), block.go and block.proto (payload)
 
 ## Store
 
-The Hexastore is currently implemented in [CoreOS Bolt](https://github.com/coreos/bbolt). This key/value database was chosen as highly portable and performant, and its use of database segments ("buckets") was a good match to the context model segregating tuples in the design. The downside of using Bolt is that it does not have a query language. ("The API will be small and only focus on getting values and setting values. That's it.") However, any sophisticated queries over the tuples are likely to involve a separate view model, which would construct its own graph database. As the underlying node store, Bolt provides the necessary robustness and simplicity.
+The Hexastore is currently implemented in [CoreOS Bolt](https://github.com/coreos/bbolt). This key/value database was chosen as highly portable and performant, and its use of database segments ("buckets") was a good match to the context model segregating tuples in the design. The downside of using Bolt is that it does not have a query language. ("The API will be small and only focus on getting values and setting values. That's it.") Any sophisticated queries over the tuples will involve a separate view model, which would construct its own graph database from the same feed. As the underlying node store, Bolt provides the necessary robustness and simplicity.
 
 Every tuple is stored under seven keys: the six Hexastore permutations of keys, prefixed with context (CSPO, CSOP, CPSO, CPOS, COSP, COPS), and CSP. The store design presupposes that only one object value may be stored for a subject and predicate. Any attempt to store a tuple with a new object but the same subject and predicate is treated as a conflict between the new tuple and the preexisting tuple; if resolved successfully, this results in an update of the tuple.
+
+### Count-Min filtering
 
 To ensure that tuple conflicts are resolved efficiently, each new tuple fed to the store is run against a [Count-min sketch](https://en.wikipedia.org/wiki/Count–min_sketch), using [Wei Shen's implementation](github.com/shenwei356/countminsketch), to determine whether it has been seen already. Count-min sketches, like the better-known Bloom filters, track whether an element in a data stream has already been seen. They err on the side of caution: they can yield false positives, but they cannot yield false negatives. Because they are compressed and need not track the full data structure, count-min sketches can be run in memory, which makes them faster than database checks. Because they cannot yield false negatives, a check for duplicates using such a filter can avoid a database lookup until a collision is actually detected (but it does need to do the lookup when a collision is detected, to confirm it). The count-min sketch is persisted between sessions, and tracks only the current tuple version against the CSP key. (The version increments each time the SPO tuple is updated with a new object.)
 
 If there is a collision between an existing tuple and a new tuple, the version numbers of the two tuples are compared. A tuple with a later version replaces a tuple with an earlier version. If the two tuple have identical version numbers (the sending node and the receiving node have both updated the same tuple between synchronisation operations), the Hexastore adopts gunDB's strategy of preferring the lexically greater object, so that at least all nodes make a consistent choice of which value to accept.
+
+The huge number of tuples being processed means that a Count-Min Sketch will eventually yield an overwhelming amount of false positives, and lose any value in preventing lookups to disk. A Count-Min Sketch with epsilon (error) = 0.0001 and delta (probability of error) 99.99% looks good, but the epsilon is a proportion of the total sum of all frequencies of tokens tracked; for 100k entries, that means there is a 99.99% possibility that the result will not be in error by more than 10. A value of 1 (has been seen once) then turns up with 34% possibility—meaning that two thirds of all tuples end up unnecessarily checked against the database. The size of the Count-Min Sketch increases linearly with epsilon, and logarithmically with delta. We have mitigated this by setting epsilon to 0.00001, so issues will arise when close to a million tuples have been seen. (We will likely increase delta significantly as well, since that is less costly.) The two Count-Min Sketches currently take up around 20 MB.
+
+### Tombstoning
 
 Tuple deletions are modelled through tombstones (see http://thelastpickle.com/blog/2016/07/27/about-deletes-and-tombstones.html). A tuple with an empty object is considered ignorable in Hexastore queries. (Predicates with nil values have not yet been modelled separately, and eventually ignorable tuples may need to have a distinct flag.) If a tuple with a non-empty object is replaced with a tuple with an empty object (i.e. the tuple is to be deleted), the tuple with the empty object is stored in the Hexastore (as a "tombstone" for the deleted value), and is propagated accordingly to all other nodes on the same network. This ensures that the deletion is communicated across the network, since Pure CRDT-based synchronisation between nodes can only involve additive changes. 
 
@@ -136,7 +142,12 @@ Whenever a tuple is updated in the Hexastore, whether with a new object value or
 
 ## Query
 
-GraphQL querying of the Hexastore is not yet implemented. We have noted the presence of positional information in tuple predicates, in order to preserve the structure of the objects those tuples are drawn from. This means that any query which will do more than just round-trip objects to tuples will need to operate on a view model of the Hexastore, which cleanses the predicates. We anticipate providing view models through [Redis](https://redis.io) and [FoundationDB](https://github.com/apple/foundationdb).
+GraphQL querying of the Hexastore is not yet implemented. We have noted the presence of positional information in tuple predicates, in order to preserve the structure of the objects those tuples are drawn from. This means that any query which will do more than just round-trip objects to tuples will need to operate on a view model of the Hexastore, which cleanses the predicates. We will provide a view models through [RebirthDB](https://github.com/rebirthdb). Our choice of view model is determined by 
+
+* Presence of a query language robust enough to support crosswalks and aggregation
+* Implementation of SDK in Go
+* Availability on Windows
+* Read performance
 
 The Hexastore API described above exposes a very simple query interface to the Hexastore, driven by Hexastore key prefixes; queries by the starting node of predicate alone, for example, are used to populate all objects matching an SIF object type, since the first component of the predicate for SIF tuples is the object name.
 
@@ -144,8 +155,7 @@ The Hexastore API described above exposes a very simple query interface to the H
 * _Not Implemented_
 
 **To Do**
-* Redis View Model
-* FoundationDV View Model
+* Rebirth View Model
 
 ## Synchronisation
 
