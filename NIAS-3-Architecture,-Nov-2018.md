@@ -78,11 +78,16 @@ Because performance comes at the expense of losing the ordering of XML elements,
 
 Depending on how receivers' SIF clients are configured to process the XML they receive, it may be possible to leave validly ordered XML output as a configuration option for a node. If a node does not routinely service requests for SIF/XML, but only ingests XML, the extra steps of ensuring the XML is round-tripped in valid order are unnecessary. That is the case if the node is read-only, or if it uses other mechanisms to the exclusion of SIF/XML for responding to queries (such as GraphQL). Clients may also be able to extract information from SIF/XML without requiring it to be in valid order. 
 
-## Store
+## Write Model: Stream
 NIAS depends on decomposition of incoming object data to the element level, for maximum flexibility of queries and data mappings. This naturally translates to a set of triples: the subject is the entity described in the data object (e.g. a student RefId for StudentPersonal); the predicate is the element name, and the object is the element value. The information about an entity in various data schemes can be gathered by querying all triples with the same subject; graph traversal of the triples allows entities with an identifier in common to be identified and aggregated, which makes it possible to do crosswalks across different standards.
 
 Conventional triple stores developed for the Semantic Web have had serious scalability and performance issues (not to mention the additional complexity of dealing with RDF encodings and query languages), and have typically still been wedded to relational database models, which leads to inefficient representation. NIAS has been pursuing graph databases such as Redis instead, in which triples are represented by convention (subject is a node, objects are all nodes related to the subject, predicates are sets of nodes, as a way of labelling graph edges).
 
+## Read Models
+
+xxx
+
+### Hexastore
 The **Hexastore** architecture (http://www.vldb.org/pvldb/1/1453965.pdf) addresses the performance concerns by indexing all six possible permutations of a triple (so time performance at the expense of space performance). This has the advantage of permitting more generic queries than just queries for which the predicate value is known. Our previous work with graph databases in NIAS has already highlighted the advantages of allowing queries about which entities relate to each other, regardless of what predicate connects them. Using hexastores allows triples to be queried for information explicitly rather than through graph database convention, without losing the efficiencies underlying graph databases (such as avoiding expensive join operations).
 
 The main benefit of using a Hexastore over a pure graph database, then, is a well-defined query language vs writing queries as raw graph database traversals. NIAS will likely minimise any end-user exposure to such direct queries over the store, since they will instead be accessing the store via GraphQL or SIF. However it is still useful to allow recourse to a well-defined query language on the store as a backup strategy; and a well-defined query language on the store will make implementation of the end-user queries much more efficient, without forcing opinionated design on the graph database (as was the case in previous iterations of NIAS). 
@@ -108,7 +113,17 @@ Of the solutions investigated, the best language support is given by RedisGraph,
 
 In the short term, we will use LevelDB as a pure graph database, writing queries in code as graph operations (as we did with the original https://github.com/nsip/nias), without using a query language. (We will still store permutations of triples, as with Hexastore.) If and when the requirement emerges for an explicit query language, we will look into LevelGraph node integration or porting LevelGraph.
 
-## Query
+### Time Series Store
+
+### Triple Store
+
+### Document Store
+
+### Relational Database
+
+
+
+## Query and API
 NIAS will continue to support REST protocols such as SIF 3 for querying the data held on the node as triples; however REST is inefficient in that it is strongly bound to an object model, and involves object-level transactions: it does not straightforwardly allow queries to join across multiple objects, or to constrain the amount of information presented per object. As a result, REST-based queries force the user to download a large amount of objects and replicate the graph structure of the source data, if they are to discover information that involves object joins across the database. This makes for massive amounts of transaction traffic getting between the user and the data.
 
 APIs take a different approach to generic REST protocols, of constraining the range of queries that a user can access, but allowing those queries to be richer. **GraphQL** (http://graphql.org) is showing particular promise as an API formalism that packages well-documented queries (with a simple JSON-like schema), that can return a large number of records reflecting object joins, and that permits the user to constrain how many attributes they retrieve from each object. 
@@ -119,7 +134,7 @@ NIAS has already implemented a GraphQL interface to its current graph database, 
 
 GraphQL exposes write operations (mutations) as well as read operations (queries) on source data; this would become one more mechanism of feeding triples into the hexastore.
 
-# Synchronisation
+# Connectivity
 ## Synchronisation Overview
 
 Synchronisation between nodes takes the following steps:
