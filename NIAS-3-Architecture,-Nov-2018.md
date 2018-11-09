@@ -30,7 +30,7 @@ The proposed approach addresses the requirements given above as follows:
 3.	Participants often have data in file formats (e.g. CSV), and do not have the capacity to represent it as SIF.
   * As above; the nodes include a file-reader module that converts well-formed file formats like CSV into the network's native tuples.
 4.	Participants can need to match data encoded across multiple data standards about the same entity (e.g. both LISS and SIF, xAPI and SIF).
-  * The different data standards of data can be represented within a read model as different graphs of tuples. So long as the identifiers of the entities in the different data standards can be matched (with recurring use of persistent identifiers), the graphs can be merged around the nodes which they have in common (the matching identifiers). Alternatively, a read model can map directly from multiple data standard representations of facts to its own representation; because the read models are parallelised and domain-specific, mappings can be done for specific purposes and with a restricted domain, without committing to single mapping across the enterprise.
+  * The different data standards of data can be represented within a read model as different graphs of tuples. So long as the identifiers of the entities in the different data standards can be matched (via recurring use of persistent identifiers), the graphs can be merged around the nodes which they have in common (the matching persistent identifiers; note that these may *not* be the primary key identifiers of the entities, e.g. the SIF RefIDs, which are transport-specific). Alternatively, a read model can map directly from multiple data standard representations of facts to its own representation; because the read models are parallelised and domain-specific, mappings can be done for specific purposes and with a restricted domain, without committing to single mapping across the enterprise.
 5.	Participants need to be able to query remote data sources about data across a range of records, without accessing remote records and storing them locally.
   * The data being queried is already available locally, through synchronisation between nodes; the granular tuples can be exposed to more meaningful, data-rich queries than in the usual object-oriented CRUD model of REST, by feeding them into richer, business-aware read models.
 6.	Participants need their representation of the resources they track remotely to be kept up to date, without having to resort to either brokered event/publishing models (push) or frequent recurring polling (pull).
@@ -59,18 +59,16 @@ The infrastructure accordingly allows data to be fed in from a variety of source
 * A conventional REST endpoint, to which XML and JSON data can be posted by authorised clients. In order to establish the **context** of data (what information model or standard and business concern it belongs to), different contexts are expected to use different endpoints; SIF/XML for example is expected to use a different URL than xAPI/JSON.
 * A dropbox for files in various formats (notably CSV). This model lowers the barrier to entry for participants, and has already been used successfully with NIAS2 in the NAPLAN context.
 * A gRPC https://grpc.io feed, enabling authenticated bidirectional data flows and remote procedure calls. (This allows the infrastructure to pull data as well as having it pushed in.)
-* References to binary files. The files themselves are locally managed in an IPFS https://ipfs.io store, which makes all files in its store addressable, enables the local node to control how long the file persists in the store, and distributes it securely and under encryption. An IPFS file store service is run as a sidecar to NIAS.
-
+* References to binary files. The files themselves are locally managed in an IPFS https://ipfs.io store, which makes all files in its store addressable, enables the local node to control how long the files persist in the store, and distributes files securely and under encryption. An IPFS file store service is run as a sidecar to NIAS.
 
 ## Compose/Decompose
-NIAS depends on decomposition of incoming object data to the element level, for maximum flexibility of queries and data mappings. This naturally translates to a set of triples: the subject is the entity described in the data object, as identified within the data format (e.g. a student RefId for SIF/XML StudentPersonal); the object is the element value; and the predicate is the name (and location) of the element in the data object. The structure of the source element needs be be preserved, so that the structure of the data object can be reconstructed from the triples it has been decomposed into; for that reason, the predicate take the form of a full XPath to the element node in XML, and a full JSON Path in JSON. 
+NIAS depends on decomposition of incoming object data to the element level, for maximum flexibility of queries and data mappings. This naturally translates to a set of triples: 
 
-The triple is enhanced with two further pieces of information:
+* the subject is the entity described in the data object, as identified within the data format (e.g. a student RefId for SIF/XML StudentPersonal); 
+* the object is the element value; this is empty, if the triple is to be deleted. (Explicit null object values need to be modelled differently.)
+*  the predicate is the name (and location) of the element in the data object. The structure of the source element needs be be preserved, so that the structure of the data object can be reconstructed from the triples it has been decomposed into; for that reason, the predicate take the form of a full XPath to the element node in XML, and a full JSON Path in JSON. 
 
-* The Context of the data object: this namespaces the triple, and ensures that it is interpreted consistent with a particular information model and business requirement. All SIF data objects, for example, are decomposed into tuples labelled with a SIF context.
-* The Version of the tuple: this acts as a Lamport clock https://en.wikipedia.org/wiki/Lamport_timestamps on each tuple, which is used to prevent update collisions between multiple sources of information.
-
-All the available data about a single entity in a given context is gathered by querying all triples with the same subject. Graph traversal of the triples allows entities with an identifier in common to be identified and aggregated, which makes it possible to do crosswalks across different standards.
+In the NIAS write model, a collision occurs if two nodes assert a triple with the same subject and same predicate, but different objects. The need to detect such collisions means that a subject–predicate pair can only be associated with one object at a time: multiple object values must be modelled as a list.
 
 In NIAS, Charles Banning's **MXJ** library (https://github.com/clbanning/mxj) is used to map between XML and string maps. In order to recompose tuples into SIF XML, and preserve the ordering of elements as well-formed objects, the **SIFXML2Go** library of Go Structs (https://github.com/nsip/sifxml2go ) is used.
 
@@ -78,28 +76,33 @@ In NIAS, Charles Banning's **MXJ** library (https://github.com/clbanning/mxj) is
 
 The discussion in https://github.com/nsip/nias3/wiki/Achieving-consistency-for-distributed-data has more on the theory behind how synchronisation is achieved, and how this informs the selection of data used in exchange between nodes.  
 
+Any ingested tuple, whether it is ingested locally or received from another NIAS node, is assigned a Version attribute. This acts as a Lamport clock https://en.wikipedia.org/wiki/Lamport_timestamps on each tuple, which is used to prevent update collisions between multiple sources of information. The version is assigned to a tuple by inspecting whether a triple with the same subject and same predicate has been seen before by the current node; if it has, the new tuple is assigned one version higher than the latest seen tuple instance. A Count-Min-Sketch filter is used to store seen tuple versions for retrieval efficiently.
 
-## Streams
-The backbone of data mobility within NIAS are data streams, and NIAS will rely on a streaming server as its internal bus. All data transformations in NIAS (such as privacy filtering, format changes, and tuple decomposition) are treated as output streams spawned from input streams, which can in turn feed into other data transformations. 
+Any ingested tuple, whether it is ingested locally or received from another NIAS node, is encrypted and becomes the payload of a message. The message adds the following metadata:
 
-Any data ingested into NIAS is fed into an initial data stream, which feeds into other downstream processing. NIAS already employs ancillary streams associated with the ingest stream, to provide transaction handling and data chunking, and to retain data ordering.
+* The Context of the data object: this acts as a semantic namespace for the triple, and ensures that it is interpreted consistent with a particular information model and business requirement. All SIF data objects, for example, are decomposed into tuples labelled with a SIF context.
+* The Namespace: the public key on the network of the owner of the context. Used to authorise adding tuples to a context.
+* The Sender ID: the public key on the network of the original sender of the tuple. Used to determine the authorisation to access the payload in a context, in conjunction with Namespace. (The context owner has to have approved the sender to add tuples to their context.)
+* The Dispatcher ID: the public key on the network of the current node sending the tuple. Used to encrypt the tuple for transmission.
 
-Streams need to be logged and rewindable, in order to deliver the benefits of the **Command Query Responsibility Segregation (CQRS)** design pattern (https://martinfowler.com/bliki/CQRS.html) -- segregating data reads from data writes, and not requiring them to be kept in constant synchronisation, which increases the efficiency of throughput. 
+All the available data about a single entity in a given context is gathered by querying all triples with the same subject. Graph traversal of the triples allows entities with an identifier in common to be identified and aggregated, which makes it possible to do crosswalks across different standards.
 
-The constant stream of updates to the state of data makes it impractical to insist that the data be internally consistent with referential integrity at all times; streaming instead dispenses with the need for constant referential integrity checks, and instead works to an expectation of eventual concurrency: the data is monitored periodically to check whether there are still integrity issues, and is timestamped as stable when those issues are resolved. Again, this means that throughput is much faster than in conventional systems. The very small payload size on streams (individual records, individual triples) improves throughput even further.
+## Write Model: Stream
+NIAS relies on a streaming server as its write model and its internal bus. All data transformations in NIAS (such as privacy filtering, format changes, and tuple decomposition) are treated as output streams spawned from input streams, which can in turn feed into other data transformations. Streams need to be logged and rewindable, in order to deliver the benefits of the **Command Query Responsibility Segregation (CQRS)** design pattern (https://martinfowler.com/bliki/CQRS.html) -- segregating data reads from data writes, and not requiring them to be kept in constant synchronisation, which increases the efficiency of throughput.  
+
+Any data ingested into NIAS is fed into an initial data stream, which feeds into other downstream processing. NIAS already employs ancillary streams associated with the ingest stream, to provide approval handing, transaction handling, data chunking, and data ordering.
+
+The constant stream of updates to the state of data makes it impractical to insist that the data be internally consistent with referential integrity at all times. Streaming instead dispenses with the need for constant referential integrity checks, and instead works to an expectation of eventual concurrency: the data is monitored periodically to check whether there are still integrity issues, and is timestamped as stable when those issues are resolved. Again, this means that throughput is much faster than in conventional systems. The very small payload size on streams (individual records, individual triples) improves throughput even further.
 
 Apache Kafka is the best known stream server, but we have found problems with Apache Zookeeper that compromise its stability. We have used **NATS.io** (https://nats.io) as the streaming server for NIAS with success.
 
-
-
-## Write Model: Stream
-
-
-Conventional triple stores developed for the Semantic Web have had serious scalability and performance issues (not to mention the additional complexity of dealing with RDF encodings and query languages), and have typically still been wedded to relational database models, which leads to inefficient representation. NIAS has been pursuing graph databases such as Redis instead, in which triples are represented by convention (subject is a node, objects are all nodes related to the subject, predicates are sets of nodes, as a way of labelling graph edges).
-
 ## Read Models
 
-xxx
+The write model encodes incoming information in a deliberately shallow fashion: the tuples are kept very close to their source encoding, and do not allow multiple tuples with the same SP but different O.
+
+
+NIAS has been pursuing graph databases such as Redis instead, in which triples are represented by convention (subject is a node, objects are all nodes related to the subject, predicates are sets of nodes, as a way of labelling graph edges).
+
 
 ### Hexastore
 The **Hexastore** architecture (http://www.vldb.org/pvldb/1/1453965.pdf) addresses the performance concerns by indexing all six possible permutations of a triple (so time performance at the expense of space performance). This has the advantage of permitting more generic queries than just queries for which the predicate value is known. Our previous work with graph databases in NIAS has already highlighted the advantages of allowing queries about which entities relate to each other, regardless of what predicate connects them. Using hexastores allows triples to be queried for information explicitly rather than through graph database convention, without losing the efficiencies underlying graph databases (such as avoiding expensive join operations).
