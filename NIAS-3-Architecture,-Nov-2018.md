@@ -90,7 +90,7 @@ All the available data about a single entity in a given context is gathered by q
 ## Write Model: Stream
 NIAS relies on a streaming server as its write model and its internal bus. All data transformations in NIAS (such as privacy filtering, format changes, and tuple decomposition) are treated as output streams spawned from input streams, which can in turn feed into other data transformations. Streams need to be logged and rewindable, in order to deliver the benefits of the **Command Query Responsibility Segregation (CQRS)** design pattern (https://martinfowler.com/bliki/CQRS.html) -- segregating data reads from data writes, and not requiring them to be kept in constant synchronisation, which increases the efficiency of throughput.  
 
-Any data ingested into NIAS is fed into an initial data stream, which feeds into other downstream processing. NIAS already employs ancillary streams associated with the ingest stream, to provide approval handing, transaction handling, data chunking, and data ordering.
+Any data ingested into NIAS is fed into an initial data stream, which feeds into other downstream processing. NIAS already employs ancillary streams associated with the ingest stream, to provide approval handing, transaction handling, data chunking, and data ordering. Because it is a stream, no data is ever deleted from the stream; deletion requests for tuples, as seen, are treated additively as an update to the given Subject–Predicate pair, with an empty Object value.
 
 The constant stream of updates to the state of data makes it impractical to insist that the data be internally consistent with referential integrity at all times. Streaming instead dispenses with the need for constant referential integrity checks, and instead works to an expectation of eventual concurrency: the data is monitored periodically to check whether there are still integrity issues, and is timestamped as stable when those issues are resolved. Again, this means that throughput is much faster than in conventional systems. The very small payload size on streams (individual records, individual triples) improves throughput even further.
 
@@ -98,58 +98,25 @@ Apache Kafka is the best known stream server, but we have found problems with Ap
 
 ## Read Models
 
-The write model encodes incoming information in a deliberately shallow fashion: the tuples are kept very close to their source encoding, and do not allow multiple tuples with the same SP but different O.
+The write model encodes incoming information in a deliberately shallow fashion: the tuples are kept very close to their source encoding, and do not allow multiple tuples with the same SP but different O. In order to deliver business value, the tuples need to be recombined into information values that deliver business value. This is done by having different subscribers subscribe to the stream of tuples, and formulate read models based on those tuples. The read models are continuously updated as more tuples arrive, or are deleted.
 
+Read models can take various forms as required by the business, and as the business is able to support: they can include graph databases (which are close to the source tuple representation, and readily allow crosswalks of different models), time series databases (which can capture the changes in tuple value efficiently over time), triple stores (which canonically map the tuple predicates to target ontologies, potentially adding intermediate modes), document databases (which reinflate the tuples into the objects they constitute), and relational databases. 
 
-NIAS has been pursuing graph databases such as Redis instead, in which triples are represented by convention (subject is a node, objects are all nodes related to the subject, predicates are sets of nodes, as a way of labelling graph edges).
+There are two core read models included with NIAS:
 
+* The Hexastore (http://www.vldb.org/pvldb/1/1453965.pdf) stores the source tuples with all six permutations of subject, predicate and object as its keys. It is optimised for fast retrieval of tuples, and can be used as a simple, unopinionated graph database layer over the write model. Deleted tuples are tombstoned (http://thelastpickle.com/blog/2016/07/27/about-deletes-and-tombstones.html), and their Hexastore search keys are removed. The Hexastore is realised as a simple commodity key-value store, for performance.
+** TODO: In nias3, I had already replaced at least some Hexastore queries with Influx queries, and I note that n3-transport only includes Influx. Do we want to remove the Hexastore from the distro?
+* The InfluxDB time series database (https://www.influxdata.com) also stores the source tuples, in a time series database, so that the history of changes to tuples can be recovered easily. It can be used as a simple, unopinionated time series layer over the write model. 
 
-### Hexastore
-The **Hexastore** architecture (http://www.vldb.org/pvldb/1/1453965.pdf) addresses the performance concerns by indexing all six possible permutations of a triple (so time performance at the expense of space performance). This has the advantage of permitting more generic queries than just queries for which the predicate value is known. Our previous work with graph databases in NIAS has already highlighted the advantages of allowing queries about which entities relate to each other, regardless of what predicate connects them. Using hexastores allows triples to be queried for information explicitly rather than through graph database convention, without losing the efficiencies underlying graph databases (such as avoiding expensive join operations).
-
-The main benefit of using a Hexastore over a pure graph database, then, is a well-defined query language vs writing queries as raw graph database traversals. NIAS will likely minimise any end-user exposure to such direct queries over the store, since they will instead be accessing the store via GraphQL or SIF. However it is still useful to allow recourse to a well-defined query language on the store as a backup strategy; and a well-defined query language on the store will make implementation of the end-user queries much more efficient, without forcing opinionated design on the graph database (as was the case in previous iterations of NIAS). 
-
-We have explored several Hexastore implementations, including **factis** (Node + JSON) https://www.npmjs.com/package/factis, **Walrus** (Python + Redis) https://github.com/coleifer/walrus , **Redis Graph** (OpenCypher + Redis) http://redisgraph.io , **LevelGraph** (Node + LevelDB) https://github.com/levelgraph/levelgraph , **SeisDb** (Go + BoltDb) https://github.com/dahernan/seisdb . 
-
-All of these implementations allow queries to be formulated straightforwardly in a query language without the complexity of SPARQL, but with the queries still being identifiably triple-based rather than simple graph queries. All solutions decouple the hexastore query component from the data store (a graph database or key/value database). In most of them it is possible to decouple the query component and the data store, which allows a further design decision of which data store to choose.
-
-### Store Implementation choices
-
-There are four considerations on a triple store that are in play:
-
-1. The data store is accessible on all likely NIAS3 platforms, including Windows
-2. The data store supports timestamping of triples (see discussion below)
-3. The data store supports a well-defined graph query language
-4. The data store supports open-ended queries, which are optimised for retrieval through Hexastore permutations
-
-A well-defined graph query language is desirable because it will increase the expressive potential of queries to the data store—in the first instance to NIAS developers retrieving data to address the outward-facing query engines on NIAS; but ultimately as functionality available to end users as well. Support for open-ended queries is important for the same reason.
-
-However neither requirement outweighs the requirement that the data store be deployable on desktop PCs in schools, which is critical. Moreover, in the short term we anticipate NIAS3 will address fairly simple queries for data retrieval: bulk retrieval of SIF records (for NIAS3 as a vendor-to-vendor adaptor), simple queries on single objects by attribute (SIF Query By Example, GraphQL), simple preconfigured object joins (GraphQL). All of these queries are constrained by object type, which makes them amenable to more fixed graph structures; while the ability to escape object types is a key selling point of triples, it is also not an immediate priority for development.
-
-Of the solutions investigated, the best language support is given by RedisGraph, which supports Cypher as a fully-fledged query language. However RedisGraph is tightly integrated with Redis, and Redis does not have Windows support. The data store of choice for Windows is LevelDB, which in turn is tightly integrated with LevelGraph; while its language is lightweight, its feature support is quite good. (The only feature where it lags from Cypher is update operations.) But LevelGraph is a node.pm tool; integrating it into a Golang codebase will require either a Javascript interpreter (e.g. https://github.com/robertkrimen/otto), or porting the language component from node into Go.
-
-In the short term, we will use LevelDB as a pure graph database, writing queries in code as graph operations (as we did with the original https://github.com/nsip/nias), without using a query language. (We will still store permutations of triples, as with Hexastore.) If and when the requirement emerges for an explicit query language, we will look into LevelGraph node integration or porting LevelGraph.
-
-### Time Series Store
-
-### Triple Store
-
-### Document Store
-
-### Relational Database
-
+The Hexastore and Time Series databases included with NIAS do not alter the information model of the tuples, but nothing prevents users adding different read models using the same technology, but with more opinionated mapping of tuples.
 
 
 ## Query and API
-NIAS will continue to support REST protocols such as SIF 3 for querying the data held on the node as triples; however REST is inefficient in that it is strongly bound to an object model, and involves object-level transactions: it does not straightforwardly allow queries to join across multiple objects, or to constrain the amount of information presented per object. As a result, REST-based queries force the user to download a large amount of objects and replicate the graph structure of the source data, if they are to discover information that involves object joins across the database. This makes for massive amounts of transaction traffic getting between the user and the data.
+NIAS will continue to support REST protocols such as SIF for querying the data held on the node as triples; a critical use case for NIAS is to substitute SIF servers in contexts that cannot use them, but with clients maintaining their existing SIF setups. For that reason, NIAS needs a SIF/REST API (which is CRUD), and access to a read model that reconstructs the current state of SIF objects from the tuples in the node. (This has already been implemented in MongoDB, InfluxDB, and the NIAS Hexastore.)
 
-APIs take a different approach to generic REST protocols, of constraining the range of queries that a user can access, but allowing those queries to be richer. **GraphQL** (http://graphql.org) is showing particular promise as an API formalism that packages well-documented queries (with a simple JSON-like schema), that can return a large number of records reflecting object joins, and that permits the user to constrain how many attributes they retrieve from each object. 
+However, NIAS is not committing to CRUD APIs, or to highly granular RESTful queries, as the main mechanism for it to expose data. Not only is REST inefficient in forcing the user to navigate a large number of objects, but CRUD REST is also tightly bound to particular information models, and can easily get in the way of the flexibility needed to expose heterogeneous read models, solving different kinds of business problem, across the same API interface. Instead, NIAS uses GraphQL (http://graphql.org) to define the queries it exposes in a public contract, and to make the data model it exposes specific to those queries, rather than to an underlying unified data model. Different queries will be addressed to different read models, depending on which read model best responds to the needs of that query; but the GraphQL view of queries will isolate the user from this.
 
 While the predefined queries restrict the user's flexibility in what they can query, the API offers a much more straightforward way of clients accessing rich, crosswalked data, while reducing payload traffic and the need to replicate source data locally before interrogating it. Predefined queries are particularly appropriate for corporate customers, who will except reports out of NIAS. Queries can also be shared among node participants, since they are part of an open source infrastructure.
-
-NIAS has already implemented a GraphQL interface to its current graph database, using Go structs reflecting SIF structure; this interface would need to be ported to a triples-driven structure coming out of the hexastore. Instead of the structures being opinionated in the data store as they are now, the GraphQL interface into the hexastore will need to detect potential objects among the triples, based on entity predicates, and identify the correct linkages automatically; with that done, the queries themselves will be straightforward to author.
-
-GraphQL exposes write operations (mutations) as well as read operations (queries) on source data; this would become one more mechanism of feeding triples into the hexastore.
 
 # Connectivity
 ## Synchronisation Overview
@@ -204,15 +171,3 @@ The increasing concern with individuals being able to control their own data in 
 
 # Implementation
 
-The following diagram captures the desired functionality of the peer-to-peer component of NIAS3 as a state machine, with candidate components nominated for different states.
-
-![Design spec diagram](https://raw.githubusercontent.com/nsip/nias3/master/nias3%20state%20analysis%20MESH.png) 
-
-In the first instance, we will be proceeding with an implementation based on Mesh for all Gossip components. Default Golang libraries will be used for encryption and digital signatures. Custom code will need to be written for:
-
-* managing authorisation
-* the boundary function
-* establishing the local state vector (most recent Lamport timestamp, as recovered from stream log or hexastore, and authorisations)
-* extracting relevant update transactions from the stream log
-
-All of these look to be very light-weight to implement.
