@@ -1,3 +1,5 @@
+Read this in conjunction with https://github.com/nsip/nias3
+
 The nias3 code takes in arbitrary XML and JSON files, through file drop box or API, and decomposes them into tuples preserving the structure of the source object. It pushes the tuples into nias3-engine (the legacy version of n3-transport), through an HTTP client. It also has code which reinflates a set of tuples fetched from nias3-engine into XML or JSON objects. For SIF in particular, it contains structs which allow the XML to be serialised in correct order.
 
 The API that the code exposes is given in the README. The SIF XML server endpoints expose the CRUD functionality of a simple SIF server, and will need to be preserved.
@@ -50,4 +52,3 @@ Read:
 * retrieve all tuples for a given subject from NIAS3-engine, and create the corresponding SIF object (DbTriples2XML)
 * gets all SIF objects of the given object class from NIAS3-engine (GetAllXMLByObject: done by matching on the XPath of tuples on NIAS3-engine)
 * convert a slice of tuples into a JSON object (Tuples2JSON)
-
