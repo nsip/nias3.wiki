@@ -123,51 +123,43 @@ While the predefined queries restrict the user's flexibility in what they can qu
 ## Synchronisation Overview
 
 Synchronisation between nodes takes the following steps:
-* Each node formulates metadata about the currency of its triples, based on timestamps
-* Each node advertises its metadata to all other nodes through a gossip protocol
-* If a node identifies that another node has more recent data, they perform a synchronisation
-* To synchronise, the node generates a sequence of update operations that will advance the receiver's state to match it. 
-  * Those update operations can be sourced from the node's own transaction log. 
-  * The update operations need to happen outside of gossip, as a high-volume transaction. 
-  * Scalability concerns may also mean that NIAS instead looks at ongoing research into optimising the generation of update operations.
+* Each node formulates metadata about the currency for each of its triples, based on Lamport clocks
+* Each node pushes any updated triples it has to all other nodes authorised to receive that triple (based on the triple context). 
+  * These triple updates capture the notion of triple deletion or triple addition, with update interpreted as overwriting a previous triple with a different object value. Because they are atomic, the updates do not capture any notion of patching.
+* Each node receives a stream of triples as updates from other nodes.
+* Triples are only updated in local state based on Lamport clocks, so that the most recent state of the triple wins.
 * The goal of the synchronisation operations is for all nodes to have strong eventual consistency: if any two nodes receive the same set of updates, they will end up in the same state. The peer-to-peer network aims to ensure that all nodes eventually receive the same set of updates.
 
 The discussion in https://github.com/nsip/nias3/wiki/Achieving-consistency-for-distributed-data has more on the theory behind how synchronisation is achieved, and how this informs the selection of data used in exchange between nodes.  
 
 ## Network
 
-A NIAS node joins a peer-to-peer network of NIAS by announcing its availability through gossip. Other nodes can request access to it, by requesting authorisation; authorisation may be specific to contexts of data (e.g. different consortia of vendors, different use cases). The node then broadcasts its state metadata on gossip, in the form of Lamport clock timestamps. The acceptance or rejection by other nodes of the node's content would also be broadcast on gossip, and can be used by receiving nodes to undo updates received from it. 
+A NIAS node joins a peer-to-peer network of NIAS by requesting access to specific contexts, which delimit particular topics of data exchange (e.g. different consortia of vendors, different use cases); a node can belong to more than one context. Permission is requested of the context owner, which is an existing node on the NIAS network; successful grants of authorisation to contexts are published to the network through a separate approvals stream. Removal of authorisation is published to the same stream. The node's public key is used to identify it for access provision, as well as to encrypt and digitally sign data intended for it. 
 
-Any two nodes may also need to compartmentalise their data exchanges according to context, and may not initiate synchronisation if the contexts they have in common do not have any updates. That means that nodes would have a different timestamp for each context they operate with, established by segmenting the data they have. 
+In future version of NIAS, removal of authorisation for a node may result in rescinding any updates that have originated in that node.
 
+## Push Data
+Synchronisation takes the form of update operations on triples in a feed-which should look identical to the triples update operations that are already being fed into the node's data stream, as it breaks ingested records down into triples internally. The ingest and synchronisation feeds into NIAS are treated identically, with backoff in order to allow rollback, and are subject to the same internal consistency checks.
 
-## Pull Data
-Synchronisation will take the form of update operations on triples in a feed-which should look identical to the triples update operations that are already being fed into the node's NATS stream as it breaks ingested records down into triples internally. The ingest and synchronisation feeds into NIAS will be treated identically, with backoff in order to allow rollback, and will be subject to the same internal consistency checks.
+The synchronisation mechanism is always a push of information, done via a dispatcher, which coordinates pushes to all nodes in a context, with a dedicated worker for each node. Each dispatcher pushes out tuples belonging to a context to all nodes that it knows belong to that context, as established through the separate approvals stream. Collisions are averted through Lamport clocks on each tuple: if a tuple has already been received from one node, the same node received from another node will be ignored, as it will end up having the same Lamport clock (so it is known not to represent an update of information.) The push model means that all nodes are actively engaging with the network when online, but it also reduces the amount of data that needs to be transmitted, as no polling or establishing of synchronisation requirements is needed.
 
-The synchronisation mechanism is always a pull for information, and not a push; nor do nodes need to listen for updates as a discrete activity (the gossip protocol automates that); this alleviates the burden on nodes having to do networking operations. A request to synchronise can be satisfied by any node on the network that has more recent state, so long as they authorise the receiver to synchronise; that means that no one none needs to be burdened more than the others.
+Nodes are able to join the peer-to-peer network opportunistically, rather than staying online all the time: the Liftbridge infrastructure persists queues of data to be sent out to particular nodes, so that they will receive them only when they are online and ready to consume them.
 
-We expect that nodes will join the peer-to-peer network opportunistically, rather than staying online all the time. Nodes will publish state updates whenever is most convenient to them, and will be able to synchronise based on state periodically, without having to manage reconciliations constantly.
-
-We will be looking to use **Jepsen** (https://github.com/jepsen-io/jepsen) as the test harness for the peer-to-peer network.
+gRPC is the default mechanism for dispatchers to push updates to other nodes on the network. The default configuration of the network is peer-to-peer, although context ownership can be used to drive a hub-like topography, with all updates received at a central point. The Tendermint (https://tendermint.com) blockchain is available as an alternative mechanism for dispatchers, to allow more decentralised data exchange while preserving security and state consistency. Tendermint sets up and configures a blockchain for NIAS dispatchers to interact with; the business logic around that blockchain is abstracted out into Tendermint's Application BlockChain Interface (ABCI), as a separate API.
 
 # Security
 ## Encryption
-NIAS in a peer-to-peer network will be transacting sensitive data, without the centralised controls familiar in an enterprise server/client setup; so payloads will need to be encrypted as a matter of course. 
+NIAS in a peer-to-peer network transacts sensitive data, without the centralised controls familiar in an enterprise server/client setup; so will need to be encrypted as a matter of course. NIAS adopts public key encryption, which affords the most control over interactions, and which allows data to be broadcast but targeted at a single recipient. Each node has a private and a public key. Whenever two nodes synchronise, the sending node decrypts the payload using its private key, and encrypts the payload using the recipient's public key.
 
-* SSB has built-in support for public key encryption, which affords the most control over interactions, and which allows data to be broadcast but targeted at a single recipient. Each node has a private and a public key. Whenever two nodes synchronise, the sending node decrypts the payload using its private key, and encrypts the payload using the recipient's public key.
-* Mesh uses shared-key encryption, which has a greater presumption of goodwill between nodes, and that they will not leak the shared key to third parties (or other nodes). 
+NIAS applies encryption at very fine granularity: every tuple is encrypted. For that reason, encryption needs to be highly performant. NIAS uses the NaCl (https://github.com/kevinburke/nacl) library for encryption. 
 
 ## Privacy
 NIAS will implement privacy filtering on the data it makes available, in line with the increased focus on privacy around SIF. While NIAS can implement privacy filtering based on SIF content, a more general solution is to implement privacy filtering on individual subjects, objects and predicates, so that downstream content in any object model is filtered in the same way.
 
 ## Integrity
-Because data is transmitted without centralised control on a peer-to-peer network, data is more susceptible to a man-in-the-middle attack-even if the data is encrypted. Tampering can be warded off through the use of digital signatures, which can be confirmed even with an encrypted payload. SSB in particular uses a notion of a sigchain (https://keybase.io/docs/sigchain) to establish the provenance of messages: each message contains a sequence number and the digital signature of the preceding message sent from the same node. If the digital signature of the message cannot be verified, the payload is rejected.
+Because data is transmitted without centralised control on a peer-to-peer network, data is more susceptible to a man-in-the-middle attack-even if the data is encrypted. Tampering can be warded off through the use of digital signatures, which can be confirmed even with an encrypted payload. The NaCl library is used to generate simultaneously digital signatures and encryption for each tuple to be sent to a node.
 
-A sigchain is attached to every message on the network, including requests and responses authorising nodes to join the network. So while the contents of data exchanges are encrypted, every node on the network is made aware of what kinds of data exchanges (identified by context) are taking place between any two nodes: nodes exchanging data become accountable to the rest of the network.
-
-At the level of the overall node integrity, blockchains can be used as a ledger of the metadata for each node, which then becomes open for audit, and which can be persisted as nodes go offline, without needing to persist the entire data model. Blockchains can also be used to refresh the public key authorisations to nodes on the network.
+TODO: Are we still going to use sigchains? "A sigchain (https://keybase.io/docs/sigchain) is used to establish the provenance of messages: each message contains a sequence number and the digital signature of the preceding message sent from the same node. If the digital signature of the message cannot be verified, the payload is rejected. A sigchain is attached to every message on the network, including requests and responses authorising nodes to join the network. So while the contents of data exchanges are encrypted, every node on the network is made aware of what kinds of data exchanges (identified by context) are taking place between any two nodes: nodes exchanging data become accountable to the rest of the network."
 
 ## Offloading
 The increasing concern with individuals being able to control their own data in general, and the ongoing need to cater for student mobility in particular, means that there will be increasing call for data about an individual to be exported for release to that individual, in a digital form that will permit it to be reingested elsewhere-but which is also accessible for scrutiny by the individual. NIAS will explore the use of **Perkeep** (https://en.wikipedia.org/wiki/Perkeep) as a personal data store.
-
-# Implementation
