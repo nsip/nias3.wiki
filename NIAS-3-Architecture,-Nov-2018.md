@@ -58,6 +58,7 @@ The infrastructure accordingly allows data to be fed in from a variety of source
 * A dropbox for files in various formats (notably CSV). This model lowers the barrier to entry for participants, and has already been used successfully with NIAS2 in the NAPLAN context.
 * A gRPC https://grpc.io feed, enabling authenticated bidirectional data flows and remote procedure calls. (This allows the infrastructure to pull data as well as having it pushed in.)
 * References to binary files. The files themselves are locally managed in an IPFS https://ipfs.io store, which makes all files in its store addressable, enables the local node to control how long the files persist in the store, and distributes files securely and under encryption. An IPFS file store service is run as a sidecar to NIAS.
+* Other NIAS3 nodes on the network; see discussion on *Connectivity* below.
 
 ## Compose/Decompose
 NIAS depends on decomposition of incoming object data to the element level, for maximum flexibility of queries and data mappings. This naturally translates to a set of triples: 
@@ -76,6 +77,8 @@ The discussion in https://github.com/nsip/nias3/wiki/Achieving-consistency-for-d
 
 Any ingested tuple, whether it is ingested locally or received from another NIAS node, is assigned a Version attribute. This acts as a Lamport clock https://en.wikipedia.org/wiki/Lamport_timestamps on each tuple, which is used to prevent update collisions between multiple sources of information. The version is assigned to a tuple by inspecting whether a triple with the same subject and same predicate has been seen before by the current node; if it has, the new tuple is assigned one version higher than the latest seen tuple instance. A Count-Min-Sketch filter is used to store seen tuple versions for retrieval efficiently.
 
+TODO: The Lamport clock on tuples may be implemented differently in future versions.
+
 Any ingested tuple, whether it is ingested locally or received from another NIAS node, is encrypted and becomes the payload of a message. The message adds the following metadata:
 
 * The Context of the data object: this acts as a semantic namespace for the triple, and ensures that it is interpreted consistent with a particular information model and business requirement. All SIF data objects, for example, are decomposed into tuples labelled with a SIF context.
@@ -92,11 +95,11 @@ Any data ingested into NIAS is fed into an initial data stream, which feeds into
 
 The constant stream of updates to the state of data makes it impractical to insist that the data be internally consistent with referential integrity at all times. Streaming instead dispenses with the need for constant referential integrity checks, and instead works to an expectation of eventual concurrency: the data is monitored periodically to check whether there are still integrity issues, and is timestamped as stable when those issues are resolved. Again, this means that throughput is much faster than in conventional systems. The very small payload size on streams (individual records, individual triples) improves throughput even further.
 
-Apache Kafka is the best known stream server, but we have found problems with Apache Zookeeper that compromise its stability. We have used **NATS.io** (https://nats.io) as the streaming server for NIAS with success.
+The project uses **NATS.io** (https://nats.io) as its underlying messaging server; it has been chosen as a more lightweight counterpart to Apache Kafka. The project uses **Liftbridge** (https://github.com/liftbridge-io/liftbridge) as the streaming layer over NATS; Liftbridge offers a performant API interface to streams, which preserves message ordering and copes with disruptions to connectivity.
 
 ## Read Models
 
-The write model encodes incoming information in a deliberately shallow fashion: the tuples are kept very close to their source encoding, and do not allow multiple tuples with the same SP but different O. In order to deliver business value, the tuples need to be recombined into information values that deliver business value. This is done by having different subscribers subscribe to the stream of tuples, and formulate read models based on those tuples. The read models are continuously updated as more tuples arrive, or are deleted.
+The write model encodes incoming information in a deliberately shallow fashion: the tuples are kept very close to their source encoding, and permit only one object (= value) for each context (= namespace), subject (= "document"), and predicate (= key). In order to deliver business value, the tuples need to be recombined into information structures relevant to the questions that will be asked by the business. This is done by having different subscribers subscribe to the stream of tuples, and formulate their own read models based on those tuples. The read models are continuously updated as more tuples arrive, or are deleted.
 
 Read models can take various forms as required by the business, and as the business is able to support: they can include graph databases (which are close to the source tuple representation, and readily allow crosswalks of different models), time series databases (which can capture the changes in tuple value efficiently over time), triple stores (which canonically map the tuple predicates to target ontologies, potentially adding intermediate modes), document databases (which reinflate the tuples into the objects they constitute), and relational databases. 
 
@@ -168,4 +171,3 @@ At the level of the overall node integrity, blockchains can be used as a ledger 
 The increasing concern with individuals being able to control their own data in general, and the ongoing need to cater for student mobility in particular, means that there will be increasing call for data about an individual to be exported for release to that individual, in a digital form that will permit it to be reingested elsewhere-but which is also accessible for scrutiny by the individual. NIAS will explore the use of **Perkeep** (https://en.wikipedia.org/wiki/Perkeep) as a personal data store.
 
 # Implementation
-
