@@ -4,7 +4,7 @@
 * [Approach](#approach)
 * [Components](#components)
   *  [Feed](#feed)
-  *  [Compose/Decompose](#compose/decompose)
+  *  [Compose/Decompose](#composedecompose)
   *  [State Management](#state-management)
   *  [Write Model: Stream](#write-model:-stream)
   *  [Read models](#read-models)
