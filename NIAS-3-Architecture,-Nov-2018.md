@@ -1,3 +1,5 @@
+# Table of contents
+
 * [Motivation](#motivation)
 * [Approach](#approach)
 * [Components](#components)
