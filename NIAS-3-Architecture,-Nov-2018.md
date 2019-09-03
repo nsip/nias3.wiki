@@ -6,7 +6,7 @@
   *  [Feed](#feed)
   *  [Compose/Decompose](#composedecompose)
   *  [State Management](#state-management)
-  *  [Write Model: Stream](#write-model:-stream)
+  *  [Write Model: Stream](#write-model-stream)
   *  [Read models](#read-models)
   *  [Query and API](#query-and-api)
 * [Connectivity](#connectivity)
