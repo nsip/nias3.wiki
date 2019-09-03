@@ -1,4 +1,22 @@
 [Motivation](#motivation)
+[Approach](#approach)
+[Components](#components)
+ [Feed](#feed)
+ [Compose/Decompose](#compose/decompose)
+ [State Management](#state-management)
+ [Write Model: Stream](#write-model:-stream)
+ [Read models](#read-models)
+ [Query and API](#query-and-api)
+[Connectivity](#connectivity)
+[Synchronisation overview](#synchronisation-overview)
+ [Push data](#push-data)
+ [Network](#network)
+[Security](#security)
+ [Encryption](#encryption)
+ [Privacy](#privacy)
+ [Integrity](#integrity)
+ [Offloading](#offloading)
+
 
 # Motivation
 The move of the SIF infrastructure specification to REST has been a key enabler for information exchange in the school sector: it is now straightforward for vendors, as SIF REST clients to exchange information with school authorities acting as SIF REST servers. Systemic authorities, which can deploy SIF REST servers, are benefitting from this advance to realise data hubs which are transforming data exchange for those domains.
