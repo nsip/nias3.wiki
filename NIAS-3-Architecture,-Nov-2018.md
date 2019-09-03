@@ -9,13 +9,13 @@
   *  [Query and API](#query-and-api)
 * [Connectivity](#connectivity)
 * [Synchronisation overview](#synchronisation-overview)
-*  [Push data](#push-data)
-*  [Network](#network)
+  *  [Push data](#push-data)
+  *  [Network](#network)
 * [Security](#security)
-*  [Encryption](#encryption)
-*  [Privacy](#privacy)
-*  [Integrity](#integrity)
-*  [Offloading](#offloading)
+  *  [Encryption](#encryption)
+  *  [Privacy](#privacy)
+  *  [Integrity](#integrity)
+  *  [Offloading](#offloading)
 
 
 # Motivation
